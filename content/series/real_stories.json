@@ -1906,7 +1906,7 @@
           "url": "https://arabic.euronews.com/2019/11/26/a-coptic-egyptian-woman-gets-a-court-ruling-equal-to-her-two-brothers-in-inheritance"
         }
       ],
-      "published": false,
+      "published": true,
       "content_type": "verified_real_story",
       "disabled": false,
       "disabled_reason": "",
@@ -1917,8 +1917,11 @@
       "script_path": "content/drafts/verified_real/episode-64.md",
       "draft_status": "written_pending_editorial_and_source_review",
       "draft_word_count": 3825,
-      "upload_status": "uploading",
-      "upload_started_at": "2026-11-28T23:18:53+00:00"
+      "upload_status": "published",
+      "upload_started_at": "2026-11-28T23:18:53+00:00",
+      "youtube_video_id": "d7RSbKwjxno",
+      "upload_response_at": "2026-11-28T23:18:59+00:00",
+      "published_at": "2026-11-28T23:18:59+00:00"
     },
     {
       "episode_id": "social-65-story-65",
