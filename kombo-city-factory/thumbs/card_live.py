@@ -14,7 +14,7 @@ Price rules (decided by the owner side, QA-checked):
 The card is rendered by gen_cards.py (ES-035) unchanged, with --verified-price and
 --verified-date set to today's Cairo date.
 """
-import argparse, re, datetime as dt, json, os, re, subprocess, sys, urllib.request
+import argparse, datetime as dt, json, os, re, subprocess, sys, urllib.request
 from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
