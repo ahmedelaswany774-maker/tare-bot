@@ -125,14 +125,18 @@ jobs:
           nop = dict(c); nop.pop("browser_price", None)
           nop["url"] = "https://invalid.example/none"; nop["browser_url"] = nop["url"]
           json.dump(nop, open("/tmp/noprice.json", "w"))
+          dis = dict(c); dis["browser2_price"] = int(c["browser_price"]) + 10; dis["browser2_url"] = c["url"]
+          dis["browser2_read_at_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          json.dump(dis, open("/tmp/disagree.json", "w"))
           PY
-          for f in stale wrongurl noprice; do
+          for f in stale wrongurl noprice disagree; do
             if python card_live.py --config /tmp/$f.json --out out/guard_$f.png --evidence /tmp/ev_$f.json >/dev/null 2>&1; then
               echo "GUARD FAILED, accepted: $f"; fail=1
             else
               echo "refused: $f"
             fi
             test ! -e out/guard_$f.png || fail=1
+            grep -q '"status": "REFUSED"' /tmp/ev_$f.json || { echo "no refusal evidence: $f"; fail=1; }
           done
           [ "$fail" = 0 ] && echo "card guards ok"
           exit $fail
