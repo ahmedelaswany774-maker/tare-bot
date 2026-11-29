@@ -1,0 +1,41 @@
+name: Ahwar episode dry run (Fish voice, ASR-checked pieces, never uploads)
+on:
+  workflow_dispatch:
+    inputs:
+      slug:
+        description: "output name"
+        required: true
+        default: ahwar_p1
+        type: string
+      script:
+        description: "TTS copy path"
+        required: true
+        default: audiobook/ahwar_p1_tts.txt
+        type: string
+permissions:
+  contents: write
+jobs:
+  dry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Voice episode and check pieces
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_VOICE_ID: ${{ secrets.FISH_VOICE_ID }}
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg
+          pip install requests faster-whisper
+          python audiobook/episode_tts2.py "${{ inputs.slug }}" "${{ inputs.script }}"
+      - name: Publish to a separate branch (not YouTube)
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan episode-dry-ahwar
+          git rm -rf --cached . >/dev/null
+          git add -f audiobook/episode_dry
+          git commit -m "episode dry run"
+          git push -f origin episode-dry-ahwar
