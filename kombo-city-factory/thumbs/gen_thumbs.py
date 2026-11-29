@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ES-035 unified thumbnail generator v3.0 — Elaswany Studios UI/UX dept.
+ES-035 unified thumbnail generator v3.2 — Elaswany Studios UI/UX dept.
 
 Requirements: Pillow built WITH libraqm (Arabic shaping). The script checks
 this at startup and refuses to run without it.
@@ -106,6 +106,21 @@ def fit(d, s, start, max_w, floor=60, family="black"):
             return f
         size -= 4
     fail("text too long to fit even at %dpt: %r" % (floor, s))
+
+
+TATWEEL = "\u0640"
+DIACRITICS = dict.fromkeys(list(range(0x064B, 0x0660)) + [0x0670], None)
+
+
+def normalize(s):
+    """Canonical Arabic for claim-word checks: strip diacritics and tatweel,
+    unify alef forms, taa marbuta and alef maqsura."""
+    if not s:
+        return s
+    s = s.translate(DIACRITICS).replace(TATWEEL, "")
+    for a in ("\u0623", "\u0625", "\u0622", "\u0671"):
+        s = s.replace(a, "\u0627")
+    return s.replace("\u0649", "\u064a").replace("\u0629", "\u0647")
 
 
 def check_words(s, field):
@@ -368,7 +383,7 @@ def t_shop_tt(line1, line2, chip_, sub, price):
     d.rectangle([0, 0, VW, 14], fill=GOLD + (255,))
     chip(d, VW-60, 90, chip_, almarai(44), GOLD + (255,), fg=(25, 20, 5))
     f1 = fit(d, line1, 130, VW-160)
-    text_rtl(d, VW-70, 280, line1, f1, (255, 255, 255))
+    text_rtl(d, VW-70, 300, line1, f1, (255, 255, 255))
     if line2:
         f2 = fit(d, line2, 130, VW-190)
         marker(d, VW-70, 520, line2, f2, GOLD + (255,), fg=(25, 20, 5), canvas_w=VW)
@@ -437,14 +452,19 @@ def parse_price(raw):
 
 def build(args):
     line1, line2 = ar(args.line1), ar(args.line2)
+    if args.break_after is not None:
+        words = " ".join(x for x in (line1, line2) if x).split()
+        if not 1 <= args.break_after < len(words):
+            fail("--break-after must be between 1 and %d for this title" % (len(words) - 1))
+        line1, line2 = " ".join(words[:args.break_after]), " ".join(words[args.break_after:])
     sub, chip_ = ar(args.sub), ar(args.chip)
     topic = ar(args.topic)
     for s, name in ((line1, "line1"), (line2, "line2"), (sub, "sub"), (topic, "topic")):
         check_words(s, name)
     if not line1:
         fail("--line1 is required")
-    blob = " ".join(x for x in (line1, line2, sub, topic, chip_) if x)
-    if any(w in blob for w in CLAIM_WORDS) and not args.verified_claim:
+    blob = normalize(" ".join(x for x in (line1, line2, sub, topic, chip_) if x))
+    if any(normalize(w) in blob for w in CLAIM_WORDS) and not args.verified_claim:
         fail("claim word (أحسن/أرخص) needs --verified-claim "
              "(real product, verified on publish day)")
     price = parse_price(args.price)
@@ -480,6 +500,8 @@ def main():
     p.add_argument("--channel", choices=["taqni", "taqni-shop", "qisas"])
     p.add_argument("--platform", choices=["youtube", "tiktok"], default="youtube")
     p.add_argument("--line1")
+    p.add_argument("--break-after", type=int, metavar="N",
+                   help="split the title into line1/line2 after word N")
     p.add_argument("--line2")
     p.add_argument("--chip")
     p.add_argument("--sub")
