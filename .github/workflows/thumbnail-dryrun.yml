@@ -1,6 +1,6 @@
 name: Thumbnail DRY RUN
 
-# Branch-only test of the ES-035 thumbnail generator. Renders thumbnails to a
+# Branch-only test of the ES-035 thumbnail generator and product cards. Renders to a
 # downloadable artifact. No upload to YouTube/TikTok/Facebook, no secrets,
 # nothing committed back. Does not touch any publishing workflow.
 on:
@@ -87,3 +87,63 @@ jobs:
           name: thumbnail-dryrun
           if-no-files-found: error
           path: kombo-city-factory/thumbs/out/*.png
+
+  cards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: kombo-city-factory/thumbs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+        with:
+          python-version: "3.11"
+      - name: Install Pillow with libraqm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libraqm0 libfribidi0 libharfbuzz0b
+          python -m pip install --disable-pip-version-check pillow==12.3.0
+          python -c "from PIL import features; import sys; print('raqm', features.check('raqm')); sys.exit(0 if features.check('raqm') else 1)"
+      - name: Fonts and code-drawn product renders
+        run: |
+          python -c "import gen_cards; gen_cards.ensure_runtime()"
+          python draw_products.py
+      - name: Guards (must be refused)
+        run: |
+          mkdir -p out
+          fail=0
+          python - <<'PY'
+          import json, datetime as dt
+          c = json.load(open("trigger/cards.json", encoding="utf-8"))
+          old = dict(c); old["browser_read_at_utc"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+          json.dump(old, open("/tmp/stale.json", "w"))
+          bad = dict(c); bad["browser_url"] = "https://example.com/other"
+          json.dump(bad, open("/tmp/wrongurl.json", "w"))
+          nop = dict(c); nop.pop("browser_price", None)
+          nop["url"] = "https://invalid.example/none"; nop["browser_url"] = nop["url"]
+          json.dump(nop, open("/tmp/noprice.json", "w"))
+          PY
+          for f in stale wrongurl noprice; do
+            if python card_live.py --config /tmp/$f.json --out out/guard_$f.png --evidence /tmp/ev_$f.json >/dev/null 2>&1; then
+              echo "GUARD FAILED, accepted: $f"; fail=1
+            else
+              echo "refused: $f"
+            fi
+            test ! -e out/guard_$f.png || fail=1
+          done
+          [ "$fail" = 0 ] && echo "card guards ok"
+          exit $fail
+      - name: Build live-price card (no upload)
+        run: python card_live.py --config trigger/cards.json --out out/card_live.png --evidence out/price_evidence.json
+      - name: Upload card preview
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: card-dryrun
+          if-no-files-found: ignore
+          path: |
+            kombo-city-factory/thumbs/out/card_live.png
+            kombo-city-factory/thumbs/out/price_evidence.json
