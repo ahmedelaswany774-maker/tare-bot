@@ -31,7 +31,7 @@ def missing(p,asr):
         got=sum(a.count(x) for x in alts)
         if got<c: m.append(f'{k}:{got}/{c}')
     return m
-subprocess.run([sys.executable,'-m','pip','install','-q','av<15'],check=True)
+subprocess.run([sys.executable,'-m','pip','install','-q','--only-binary=av','av==13.1.0'],check=True)
 from faster_whisper import WhisperModel
 W=WhisperModel('small',device='cpu',compute_type='int8')
 def asr(f):
