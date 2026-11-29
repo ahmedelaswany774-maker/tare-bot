@@ -1,1 +1,1 @@
-dry run trigger 2: fire thumbnail workflow
+dry run trigger 3: hardened guards, pinned Pillow
