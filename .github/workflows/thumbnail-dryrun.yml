@@ -65,6 +65,20 @@ jobs:
           اقل من ٣٠٠
           LIST
           test ! -e out/should_not_exist.png || fail=1
+          # controls: clean titles must be accepted (exit 0) and produce a file
+          while IFS= read -r t; do
+            [ -z "$t" ] && continue
+            if python make_thumb.py --title "$t" --out out/control.png >/dev/null 2>&1 && test -s out/control.png; then
+              echo "accepted (control ok): $t"
+            else
+              echo "CONTROL FAILED, wrongly refused: $t"; fail=1
+            fi
+            rm -f out/control.png
+          done <<'OKLIST'
+          ازاي تعرف إن موبايلك متراقب
+          توب 5 تطبيقات مجانية
+          ٣ علامات جديدة
+          OKLIST
           [ "$fail" = 0 ] && echo "guard ok"
           exit $fail
       - name: Upload preview
