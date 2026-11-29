@@ -16,9 +16,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 CLAIMS = ("احسن", "ارخص", "افضل", "اغلي", "اقوي", "الاول", "رقم 1", "رقم ١")  # compared after normalize()
 _DIG = "0-9\u0660-\u0669\u06f0-\u06f9"
 _TATWEEL = "\u0640"
-# any number glued to the Arabic "ب" prefix (bi / ba / tatweel-stretched), with or without currency
+# any number glued to the Arabic "ب" prefix (ب must start the word, so "توب 5" is fine) (bi / ba / tatweel-stretched), with or without currency
 PRICE_RES = (
-    re.compile("ب" + _TATWEEL + "*\\s*[" + _DIG + "]"),
+    re.compile("(?<![\u0621-\u064a])ب" + _TATWEEL + "*\\s*[" + _DIG + "]"),
     re.compile("[" + _DIG + "]+\\s*(ج|جنيه|جم|egp|le|l\\.e|pounds?|usd|dollars?|\\$|ريال|دولار)(?![a-z\u0621-\u064a])", re.I),
     re.compile("(سعر|بسعر|السعر|اسعار|تخفيض|خصم|عرض)\\s*[" + _DIG + "]"),
     re.compile("(اقل|اكتر|اكثر|بس|فقط|تحت|حتي|لحد)\\s*(من\\s*)?[" + _DIG + "]{2,}"),
