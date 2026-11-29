@@ -276,7 +276,7 @@ def t_tech_yt(line1, line2, chip_, sub):
     draw_phone(d, 120, 150, 300, 480)
     chip(d, W-60, 56, chip_, almarai(32), RED + (255,))
     f1 = fit(d, line1, 120, 700)
-    text_rtl(d, W-70, 170, line1, f1, (255, 255, 255))
+    text_rtl(d, W-70, 150, line1, f1, (255, 255, 255))
     if line2:
         f2 = fit(d, line2, 120, 660)
         marker(d, W-70, 364, line2, f2, RED + (255,))
@@ -348,7 +348,7 @@ def t_tech_tt(line1, line2, chip_, sub):
     d.rectangle([0, 0, VW, 14], fill=GOLD + (255,))
     chip(d, VW-60, 90, chip_, almarai(44), RED + (255,))
     f1 = fit(d, line1, 150, VW-160)
-    text_rtl(d, VW-70, 300, line1, f1, (255, 255, 255))
+    text_rtl(d, VW-70, 280, line1, f1, (255, 255, 255))
     if line2:
         f2 = fit(d, line2, 150, VW-190)
         marker(d, VW-70, 560, line2, f2, RED + (255,), canvas_w=VW)
