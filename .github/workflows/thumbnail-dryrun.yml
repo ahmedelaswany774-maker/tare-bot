@@ -31,7 +31,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libraqm0 libfribidi0 libharfbuzz0b
-          python -m pip install --disable-pip-version-check pillow
+          python -m pip install --disable-pip-version-check pillow==12.3.0
           python -c "from PIL import features, __version__; print('Pillow', __version__, 'raqm', features.check('raqm'))"
           python -c "from PIL import features; import sys; sys.exit(0 if features.check('raqm') else 1)"
       - name: Render thumbnails (no upload)
@@ -40,13 +40,33 @@ jobs:
           python make_thumb.py --title "ازاي تعرف إن موبايلك متراقب" --chip "خصوصية" --sub "٣ علامات تكشفها فورًا" --out out/privacy_youtube.png
           python make_thumb.py --title "ازاي تعرف إن موبايلك متراقب" --chip "خصوصية" --sub "٣ علامات تكشفها فورًا" --platform tiktok --out out/privacy_tiktok.png
           python make_thumb.py --title "تطبيقات الخلفية بتستهلك بطاريتك" --chip "تقني" --out out/background_apps_youtube.png
-      - name: Guard check (must be refused)
+      - name: Guard check (all of these must be refused)
         run: |
-          if python make_thumb.py --title "أحسن سماعة بـ299 ج" --out out/should_not_exist.png; then
-            echo "guard failed: price/claim title was accepted"; exit 1
-          fi
-          test ! -e out/should_not_exist.png
-          echo "guard ok"
+          fail=0
+          while IFS= read -r t; do
+            [ -z "$t" ] && continue
+            if python make_thumb.py --title "$t" --out out/should_not_exist.png >/dev/null 2>&1; then
+              echo "GUARD FAILED, accepted: $t"; fail=1
+            else
+              echo "refused: $t"
+            fi
+          done <<'LIST'
+          أحسن سماعة
+          أحسن سماعة بـ299 ج
+          إحسن سماعه
+          أرخص موبايل
+          ارخـــص موبايل
+          افضل لابتوب
+          أفضل لابتوب
+          سماعة بـ299
+          سماعة بـــ299
+          سماعة ب٣٠٠
+          موبايل ٢٩٩ جنيه
+          اقل من ٣٠٠
+          LIST
+          test ! -e out/should_not_exist.png || fail=1
+          [ "$fail" = 0 ] && echo "guard ok"
+          exit $fail
       - name: Upload preview
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
