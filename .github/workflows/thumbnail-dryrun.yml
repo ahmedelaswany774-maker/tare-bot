@@ -1,0 +1,55 @@
+name: Thumbnail DRY RUN
+
+# Branch-only test of the ES-035 thumbnail generator. Renders thumbnails to a
+# downloadable artifact. No upload to YouTube/TikTok/Facebook, no secrets,
+# nothing committed back. Does not touch any publishing workflow.
+on:
+  push:
+    branches: [thumbnail-dryrun]
+    paths:
+      - "kombo-city-factory/thumbs/trigger/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  thumbs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: kombo-city-factory/thumbs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+        with:
+          python-version: "3.11"
+      - name: Install Pillow with libraqm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libraqm0 libfribidi0 libharfbuzz0b
+          python -m pip install --disable-pip-version-check pillow
+          python -c "from PIL import features, __version__; print('Pillow', __version__, 'raqm', features.check('raqm'))"
+          python -c "from PIL import features; import sys; sys.exit(0 if features.check('raqm') else 1)"
+      - name: Render thumbnails (no upload)
+        run: |
+          mkdir -p out
+          python make_thumb.py --title "ازاي تعرف إن موبايلك متراقب" --chip "خصوصية" --sub "٣ علامات تكشفها فورًا" --out out/privacy_youtube.png
+          python make_thumb.py --title "ازاي تعرف إن موبايلك متراقب" --chip "خصوصية" --sub "٣ علامات تكشفها فورًا" --platform tiktok --out out/privacy_tiktok.png
+          python make_thumb.py --title "تطبيقات الخلفية بتستهلك بطاريتك" --chip "تقني" --out out/background_apps_youtube.png
+      - name: Guard check (must be refused)
+        run: |
+          if python make_thumb.py --title "أحسن سماعة بـ299 ج" --out out/should_not_exist.png; then
+            echo "guard failed: price/claim title was accepted"; exit 1
+          fi
+          test ! -e out/should_not_exist.png
+          echo "guard ok"
+      - name: Upload preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: thumbnail-dryrun
+          if-no-files-found: error
+          path: kombo-city-factory/thumbs/out/*.png
