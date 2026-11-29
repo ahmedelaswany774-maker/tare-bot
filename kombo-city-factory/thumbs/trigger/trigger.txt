@@ -1,1 +1,1 @@
-dry run trigger 3: hardened guards, pinned Pillow
+dry run trigger 4: control case, narrower b+number rule
