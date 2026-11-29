@@ -1,0 +1,111 @@
+name: Voice clone TEST (artifact only, no upload)
+
+# Branch-only test of free open-source voice cloning with a short reference.
+# Reads the public Fish sample opener6_fish.mp3 as reference, renders 2 test sentences per model, uploads an artifact.
+# No secrets, no publishing.
+on:
+  push:
+    branches: [voice-test]
+
+permissions:
+  contents: read
+
+jobs:
+  prep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Reference clip + transcript
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y ffmpeg
+          mkdir -p out
+          curl -sL -o ref_in.mp3 "https://raw.githubusercontent.com/ahmedelaswany774-maker/tare-bot/voice-sample/audiobook/samples/opener6_fish.mp3"
+          ffmpeg -y -loglevel error -ss 5 -t 10 -i ref_in.mp3 -ar 24000 -ac 1 out/ref.wav
+          pip install --disable-pip-version-check faster-whisper
+          python - <<'PY'
+          from faster_whisper import WhisperModel
+          m = WhisperModel("small", device="cpu", compute_type="int8")
+          segs, info = m.transcribe("out/ref.wav", language="ar")
+          t = " ".join(s.text.strip() for s in segs)
+          open("out/ref.txt", "w", encoding="utf-8").write(t)
+          print("REF TEXT:", t)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-ref
+          path: out/
+
+  chatterbox:
+    needs: prep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: voice-ref
+          path: out
+      - name: Chatterbox Multilingual (MIT)
+        run: |
+          pip install --disable-pip-version-check torch==2.6.0 torchaudio==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install --disable-pip-version-check chatterbox-tts soundfile
+          pip show chatterbox-tts | head -3
+          python - <<'PY'
+          import time, torch, torchaudio as ta
+          from chatterbox.mtl_tts import ChatterboxMultilingualTTS
+          m = ChatterboxMultilingualTTS.from_pretrained(device="cpu")
+          texts = [
+              "النهارده هنتكلم عن سماعات البلوتوث، وإزاي تختار الأنسب ليك بسعر مناسب.",
+              "اتأكد من البطارية والاتصال قبل ما تشتري، والسعر بيتغير مع العروض.",
+          ]
+          for i, t in enumerate(texts):
+              s = time.time()
+              w = m.generate(t, language_id="ar", audio_prompt_path="out/ref.wav", cfg_weight=0.0)
+              ta.save(f"out/chatterbox_{i}.wav", w, m.sr)
+              print("chatterbox", i, "sec", round(time.time() - s), "dur", round(w.shape[-1] / m.sr, 1))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-chatterbox
+          path: out/chatterbox_*.wav
+
+  audar:
+    needs: prep
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@v4
+        with:
+          name: voice-ref
+          path: out
+      - name: Audar-TTS-V1 Flash (weights AudarAI Open v1.0, code Apache-2.0)
+        run: |
+          git clone --depth 1 https://github.com/AudarAI/Audar-TTS-V1 audar
+          cd audar && git rev-parse HEAD
+          pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --disable-pip-version-check -r examples/requirements.txt soundfile || true
+          python examples/synthesize.py --help | head -30 || true
+          i=0
+          while IFS= read -r t; do
+            python examples/synthesize.py "$t" --ref ../out/ref.wav --ref-text "$(cat ../out/ref.txt)" --device cpu --out ../out/audar_$i.wav || echo "audar $i failed"
+            i=$((i+1))
+          done <<'TXT'
+          النهارده هنتكلم عن سماعات البلوتوث، وإزاي تختار الأنسب ليك بسعر مناسب.
+          اتأكد من البطارية والاتصال قبل ما تشتري، والسعر بيتغير مع العروض.
+          TXT
+          ls -la ../out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: voice-audar
+          if-no-files-found: warn
+          path: out/audar_*.wav
