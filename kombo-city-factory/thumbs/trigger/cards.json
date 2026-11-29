@@ -5,5 +5,9 @@
  "image": "products/render/buds_black.png",
  "browser_price": 885,
  "browser_url": "https://www.jumia.com.eg/ar/redmi-buds-6-play-black-135440873.html",
- "browser_read_at_utc": "2026-11-29T20:56:11Z"
+ "browser_read_at_utc": "2026-11-29T21:02:42Z",
+ "browser2_price": 885,
+ "browser2_url": "https://www.jumia.com.eg/ar/redmi-buds-6-play-black-135440873.html",
+ "browser2_read_at_utc": "2026-11-29T21:03:51Z",
+ "browser2_config": "independent second browser (config-c)"
 }
