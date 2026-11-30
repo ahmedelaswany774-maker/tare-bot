@@ -91,20 +91,20 @@
  },
  {
   "piece": 5,
-  "query": "old paper letter envelope sealed",
-  "pexels_id": 5916730,
-  "page": "https://www.pexels.com/video/a-person-putting-a-paper-in-an-envelope-5916730/",
-  "by": "Martina Tomšič",
-  "by_url": "https://www.pexels.com/@martina-tomsic-1656378",
+  "query": "wax seal old letter closeup",
+  "pexels_id": 7347571,
+  "page": "https://www.pexels.com/video/close-up-video-of-a-letter-7347571/",
+  "by": "MART  PRODUCTION",
+  "by_url": "https://www.pexels.com/@mart-production",
   "license": "Pexels License (free commercial use, no attribution required)"
  },
  {
   "piece": 5,
-  "query": "old paper letter envelope sealed",
-  "pexels_id": 8903477,
-  "page": "https://www.pexels.com/video/an-invitation-on-a-white-fabric-8903477/",
-  "by": "RDNE Stock project",
-  "by_url": "https://www.pexels.com/@rdne",
+  "query": "wax seal old letter closeup",
+  "pexels_id": 7344846,
+  "page": "https://www.pexels.com/video/seals-and-nibs-on-papers-with-spilled-ink-7344846/",
+  "by": "MART  PRODUCTION",
+  "by_url": "https://www.pexels.com/@mart-production",
   "license": "Pexels License (free commercial use, no attribution required)"
  },
  {
@@ -848,28 +848,28 @@
  {
   "piece": 50,
   "query": "old stamp seal wax",
-  "pexels_id": 7347571,
-  "page": "https://www.pexels.com/video/close-up-video-of-a-letter-7347571/",
-  "by": "MART  PRODUCTION",
-  "by_url": "https://www.pexels.com/@mart-production",
-  "license": "Pexels License (free commercial use, no attribution required)"
- },
- {
-  "piece": 51,
-  "query": "paper wax seal closeup",
-  "pexels_id": 7344846,
-  "page": "https://www.pexels.com/video/seals-and-nibs-on-papers-with-spilled-ink-7344846/",
-  "by": "MART  PRODUCTION",
-  "by_url": "https://www.pexels.com/@mart-production",
-  "license": "Pexels License (free commercial use, no attribution required)"
- },
- {
-  "piece": 51,
-  "query": "paper wax seal closeup",
   "pexels_id": 7345055,
   "page": "https://www.pexels.com/video/overhead-shot-of-a-dip-pen-and-seals-on-ink-stained-papers-7345055/",
   "by": "MART  PRODUCTION",
   "by_url": "https://www.pexels.com/@mart-production",
+  "license": "Pexels License (free commercial use, no attribution required)"
+ },
+ {
+  "piece": 51,
+  "query": "paper wax seal closeup",
+  "pexels_id": 8903477,
+  "page": "https://www.pexels.com/video/an-invitation-on-a-white-fabric-8903477/",
+  "by": "RDNE Stock project",
+  "by_url": "https://www.pexels.com/@rdne",
+  "license": "Pexels License (free commercial use, no attribution required)"
+ },
+ {
+  "piece": 51,
+  "query": "paper wax seal closeup",
+  "pexels_id": 4061896,
+  "page": "https://www.pexels.com/video/close-up-shot-of-a-page-from-a-book-4061896/",
+  "by": "K",
+  "by_url": "https://www.pexels.com/@kelly",
   "license": "Pexels License (free commercial use, no attribution required)"
  },
  {

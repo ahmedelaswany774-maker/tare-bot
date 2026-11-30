@@ -1,8 +1,8 @@
-4.3 LU  FTPK:  -inf dBFS  TPK:  -1.6 dBFS
-[Parsed_ebur128_0 @ 0x55929c7dfdc0] t: 2783.4     TARGET:-23 LUFS    M:   nan S: -23.1     I: -16.6 LUFS       LRA:   4.3 LU  FTPK:  -inf dBFS  TPK:  -1.6 dBFS
-[out#0/null @ 0x55929c549180] video:32618kB audio:260948kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: unknown
-frame=69585 fps=871 q=-0.0 Lsize=N/A time=00:46:23.40 bitrate=N/A speed=34.9x    
-[Parsed_ebur128_0 @ 0x55929c7dfdc0] Summary:
+.3 LU  FTPK:  -inf dBFS  TPK:  -1.6 dBFS
+[Parsed_ebur128_0 @ 0x560146dbcd40] t: 2783.4     TARGET:-23 LUFS    M:   nan S: -23.1     I: -16.6 LUFS       LRA:   4.3 LU  FTPK:  -inf dBFS  TPK:  -1.6 dBFS
+[out#0/null @ 0x560146b26140] video:32618kB audio:260948kB subtitle:0kB other streams:0kB global headers:0kB muxing overhead: unknown
+frame=69585 fps=1234 q=-0.0 Lsize=N/A time=00:46:23.40 bitrate=N/A speed=49.4x    
+[Parsed_ebur128_0 @ 0x560146dbcd40] Summary:
 
   Integrated loudness:
     I:         -16.6 LUFS
