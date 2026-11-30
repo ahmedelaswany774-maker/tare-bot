@@ -73,3 +73,4 @@ jobs:
 # render v5: fallback clip queries
 # render v6: stricter clip filter, lower limiter
 # render v7: replace weak clips
+# render v8: p5 clip swap
