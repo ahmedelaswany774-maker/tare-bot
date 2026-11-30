@@ -1,8 +1,28 @@
 import os, re, json, subprocess, hashlib, requests, unicodedata
 KEY = os.environ["PEXELS_API_KEY"]
-TOTAL = 1979.8
-pieces = json.load(open("saja_pieces.json", encoding="utf-8"))
-durs = json.load(open("piece_durs.json"))
+PC = "src/audiobook/episode_dry/saja_ep1v2"
+GAPS = {4,6,15,18,22,24,27,32,33,34,41}
+def _dur(f): return float(subprocess.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",f]))
+durs = [_dur(f"{PC}/p{i:02d}.mp3") for i in range(43)]
+os.makedirs("w", exist_ok=True)
+subprocess.run(["ffmpeg","-y","-v","error","-f","lavfi","-i","anullsrc=r=44100:cl=mono","-t","0.45","w/gap.wav"],check=True)
+subprocess.run(["ffmpeg","-y","-v","error","-f","lavfi","-i","anullsrc=r=44100:cl=mono","-t","1.0","w/tail.wav"],check=True)
+lst = []
+for i in range(43):
+    af = []
+    if i == 18: af.append("volume=2.8dB")
+    if i == 42: af.append(f"afade=t=out:st={max(0,durs[i]-1.5):.2f}:d=1.5")
+    cmd = ["ffmpeg","-y","-v","error","-i",f"{PC}/p{i:02d}.mp3","-ar","44100","-ac","1"]
+    if af: cmd += ["-af", ",".join(af)]
+    cmd.append(f"w/p{i:02d}.wav"); subprocess.run(cmd, check=True)
+    if i in GAPS: lst.append("w/gap.wav")
+    lst.append(f"w/p{i:02d}.wav")
+lst.append("w/tail.wav")
+open("w/list.txt","w").write("".join(f"file '{os.path.abspath(x)}'\n" for x in lst))
+AUDIO = "saja_audio.mp3"
+subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i","w/list.txt","-codec:a","libmp3lame","-b:a","64k",AUDIO],check=True)
+TOTAL = _dur(AUDIO)
+print("audio total", TOTAL, flush=True)
 Q = ["old house palm trees river dusk","young man mechanic garage working","hands bandage oil workshop closeup","woman standing doorway silhouette home",
 "men sitting tea gathering traditional","night street city lights walking","men talking sitting room arab","old photograph hands",
 "car driving city window rain","woman thinking window curtains","traditional house courtyard","woman cooking kitchen morning tea",
@@ -15,10 +35,10 @@ Q = ["old house palm trees river dusk","young man mechanic garage working","hand
 "construction workers foundation concrete","man reading letter desk","night window hand envelope","envelope on table hands",
 "handwritten old letter closeup","guard lantern door night","phone ringing night"]
 assert len(Q) == len(pieces) == len(durs)
-gap = (TOTAL - sum(durs)) / len(durs)
 starts, t = [], 0.0
-for x in durs:
-    starts.append(t); t += x + gap
+for i, x in enumerate(durs):
+    if i in GAPS: t += 0.45
+    starts.append(t); t += x
 ends = starts[1:] + [TOTAL]
 os.makedirs("clips", exist_ok=True); os.makedirs("segs", exist_ok=True)
 used, lic = set(), []
@@ -102,7 +122,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
 ev.insert(0, f"Dialogue: 1,{ts(0)},{ts(5)},Hook,,0,0,0,,{{\\fad(200,400)}}{hook}")
 open("subs.ass", "w", encoding="utf-8").write(head + "\n".join(ev) + "\n")
-run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-i", "saja_audio.mp3",
+run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-i", AUDIO,
      "-vf", "ass=subs.ass:fontsdir=/usr/share/fonts/truetype/noto", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "1", "-shortest", "-movflags", "+faststart", "saja_video.mp4"])
 os.makedirs("review", exist_ok=True)
