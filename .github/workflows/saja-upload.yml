@@ -69,3 +69,4 @@ jobs:
         run: python saja_upload.py
 # rerun 3
 # render v3: people-free clips, libass thumbnail
+# render v4: stricter geo filter, brighter, fire thumbnail
