@@ -84,6 +84,16 @@ for i, q in enumerate(Q):
         lic.append({"piece": i, "query": q, "pexels_id": v["id"], "page": v["url"], "by": v["user"]["name"],
                     "by_url": v["user"]["url"], "license": "Pexels License (free commercial use, no attribution required)"})
     if not got:
+        for fq in ("misty river reeds","calm water sunrise","dark clouds sky","desert dunes wind","night sky stars","palm trees river","empty road dusk","old wooden door","rain on window","candlelight shadows wall"):
+            r = requests.get("https://api.pexels.com/videos/search", headers=H, params={"query": fq, "orientation": "landscape", "per_page": 30, "size": "medium"}, timeout=40)
+            vids2 = r.json().get("videos", []) if r.ok else []
+            v, f = pick(vids2)
+            if v:
+                used.add(v["id"]); fn = f"clips/c{i:02d}_0.mp4"
+                open(fn, "wb").write(requests.get(f["link"], timeout=120).content); got.append(fn)
+                lic.append({"piece": i, "query": fq, "pexels_id": v["id"], "page": v["url"], "by": v["user"]["name"], "by_url": v["user"]["url"], "license": "Pexels License (free commercial use, no attribution required)"})
+                break
+    if not got:
         raise SystemExit(f"no clip for piece {i}")
     part = dur / len(got)
     for j, fn in enumerate(got):
