@@ -91,8 +91,8 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/AudarAI/Audar-TTS-V1 audar
           cd audar && git rev-parse HEAD
-          pip install --disable-pip-version-check torch --index-url https://download.pytorch.org/whl/cpu
-          pip install --disable-pip-version-check -r examples/requirements.txt soundfile || true
+          pip install --disable-pip-version-check torch --extra-index-url https://download.pytorch.org/whl/cpu
+          pip install --disable-pip-version-check -r examples/requirements.txt soundfile
           python examples/synthesize.py --help | head -30 || true
           i=0
           while IFS= read -r t; do
