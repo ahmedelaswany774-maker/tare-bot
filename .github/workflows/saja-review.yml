@@ -16,12 +16,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          RID="$(tr -d '[:space:]' < review_request.txt)"
-          gh run download "$RID" -n saja_video -D dl
+          read -r RID NAME < review_request.txt
+          NAME="${NAME:-saja_video}"
+          gh run download "$RID" -n "$NAME" -D dl
           mkdir -p review_out
           cp dl/review/* review_out/ || true
           cp dl/licenses.json review_out/ || true
-          cp dl/saja_thumb.jpg review_out/ || true
+          cp dl/*thumb.jpg review_out/ || true
           ls -la review_out dl
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
