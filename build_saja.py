@@ -23,18 +23,18 @@ AUDIO = "saja_audio.mp3"
 subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i","w/list.txt","-codec:a","libmp3lame","-b:a","64k",AUDIO],check=True)
 TOTAL = _dur(AUDIO)
 print("audio total", TOTAL, flush=True)
-Q = ["old house palm trees river dusk","car engine repair garage tools","oil rag workshop tools closeup","front door light hallway empty",
-"tea glasses table pouring","night street city lights empty","smoke curtain room lamp","old photograph frame table",
-"road driving car window rain","window curtains morning light","traditional house courtyard empty","tea kettle kitchen morning steam",
+Q = ["palm trees river sunset calm","car engine repair garage tools","oil rag workshop tools closeup","front door light hallway empty",
+"black tea glass cup steam table","narrow alley night lamp","smoke curtain room lamp","old photograph frame table",
+"road driving car window rain","window curtains morning light","old mud brick house village","tea kettle stove steam",
 "sewing machine fabric closeup","old library dusty books","old family photographs frame","empty room window night",
 "coffee pot traditional brass","empty living room carpet","market street day empty stalls","dark corridor lamp light",
-"dark warehouse night flashlight","old documents papers desk","shadow wall door night","jewelry ring red stone box",
-"car headlights night road","dark courtyard night lantern","courtyard evening palm trees","sunset river silhouette boat",
+"empty warehouse interior dim light","old documents papers desk","shadow wall door night","jewelry ring red stone box",
+"car headlights night road","house courtyard night lamp light","courtyard evening palm trees","sunset river silhouette boat",
 "warehouse boxes night","medical bandage first aid table","carpet floor lamp room evening","field sunset reeds river",
 "old wooden door closing","burning papers fire","bed lamp night bedroom","old rusty metal box",
 "concrete foundation construction site","letter pen desk writing","envelope window night","envelope on table",
-"handwritten old letter closeup","lantern door night","old telephone night"]
-BAD = re.compile(r"bali|indonesia|asian|chinese|japan|korea|thai|india|african|europe|church|temple|snow|christmas|ski|face|portrait|smil|laugh|child|kid|baby|girl|boy|woman|women|man-|-man|men|people|crowd|couple|family|group|team|student|wedding|dance|party", re.I)
+"handwritten old letter closeup","oil lamp wooden door","old telephone night"]
+BAD = re.compile(r"dome|cathedral|castle|palace|church|tower|china|chinese|jiufen|vienna|paris|parisian|ganges|turk|malatya|los-angeles|angeles|tropical|jungle|forest|mansion|temple|mosque|pagoda|japan|kyoto|tokyo|europe|london|new-york|swiss|alps|bali|indonesia|asian|chinese|japan|korea|thai|india|african|europe|church|temple|snow|christmas|ski|face|portrait|smil|laugh|child|kid|baby|girl|boy|woman|women|man-|-man|men|people|crowd|couple|family|group|team|student|wedding|dance|party", re.I)
 pieces = json.load(open("saja_pieces.json", encoding="utf-8"))
 assert len(Q) == len(pieces) == len(durs)
 starts, t = [], 0.0
@@ -81,7 +81,7 @@ for i, q in enumerate(Q):
     for j, fn in enumerate(got):
         seg = f"segs/s{i:02d}_{j}.mp4"
         run(["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1", "-i", fn, "-t", f"{part:.3f}",
-             "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=25,eq=brightness=-0.05:saturation=0.9,setsar=1",
+             "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=25,eq=brightness=0.03:gamma=1.2:saturation=0.9,setsar=1",
              "-an", "-c:v", "libx264", "-preset", "veryfast", "-crf", "27", "-pix_fmt", "yuv420p", seg])
         segs.append(seg)
     print("piece", i, "ok", got, flush=True)
@@ -132,8 +132,8 @@ run(["ffmpeg", "-y", "-loglevel", "error", "-i", "saja_video.mp4", "-t", "15", "
 for k, i in enumerate([0, 4, 12, 20, 33, 38]):
     run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{starts[i]+8:.1f}", "-i", "saja_video.mp4", "-frames:v", "1", f"review/frame_{k}_p{i}.jpg"])
 # thumbnail via libass (same renderer as subtitles)
-run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{starts[20]+10:.1f}", "-i", "saja_video.mp4", "-frames:v", "1", "thumb_base.jpg"])
+run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{starts[33]+3:.1f}", "-i", "saja_video.mp4", "-frames:v", "1", "thumb_base.jpg"])
 open("thumb.ass", "w", encoding="utf-8").write(head.replace("Style: Hook,Noto Kufi Arabic,54","Style: Hook,Noto Kufi Arabic,120").replace("&H0000E0FF","&H0000E0FF") + "Dialogue: 0,0:00:00.00,0:00:05.00,Hook,,0,0,0,,{\\an2\\pos(640,640)}التوقيع مزوّر\n")
-run(["ffmpeg", "-y", "-loglevel", "error", "-i", "thumb_base.jpg", "-vf", "eq=brightness=-0.12,ass=thumb.ass:fontsdir=/usr/share/fonts/truetype/noto", "-frames:v", "1", "-q:v", "2", "saja_thumb.jpg"])
+run(["ffmpeg", "-y", "-loglevel", "error", "-i", "thumb_base.jpg", "-vf", "eq=brightness=-0.05,ass=thumb.ass:fontsdir=/usr/share/fonts/truetype/noto", "-frames:v", "1", "-q:v", "2", "saja_thumb.jpg"])
 run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "2", "-i", "saja_video.mp4", "-frames:v", "1", "review/frame_hook_2s.jpg"])
 print("DONE")
