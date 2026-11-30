@@ -7,8 +7,18 @@ permissions:
   contents: read
   actions: read
 jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      approved: ${{ steps.g.outputs.approved }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - id: g
+        run: |
+          if [ -s approved.flag ]; then echo "approved=true" >> "$GITHUB_OUTPUT"; else echo "approved=false" >> "$GITHUB_OUTPUT"; fi
   render:
-    if: ${{ hashFiles('approved.flag') == '' }}
+    needs: gate
+    if: ${{ needs.gate.outputs.approved == 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -37,7 +47,8 @@ jobs:
             licenses.json
             review/*
   upload:
-    if: ${{ hashFiles('approved.flag') != '' }}
+    needs: gate
+    if: ${{ needs.gate.outputs.approved == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
