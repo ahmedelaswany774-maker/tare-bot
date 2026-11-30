@@ -20,7 +20,7 @@ for i in range(59):
 lst.append("w/tail.wav")
 open("w/list.txt","w").write("".join(f"file '{os.path.abspath(x)}'\n" for x in lst))
 AUDIO = "ahwar_audio.mp3"
-subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i","w/list.txt","-af","loudnorm=I=-18:TP=-2:LRA=11","-codec:a","libmp3lame","-b:a","64k",AUDIO],check=True)
+subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i","w/list.txt","-af","loudnorm=I=-16:TP=-1.5:LRA=11","-codec:a","libmp3lame","-b:a","64k",AUDIO],check=True)
 TOTAL = _dur(AUDIO)
 print("audio total", TOTAL, flush=True)
 Q = ["reeds marsh water sunrise mist","small boat on calm water reeds","reed house hut water","fishing net water boat empty",
@@ -132,6 +132,8 @@ run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "
      "-vf", "ass=subs.ass:fontsdir=/usr/share/fonts/truetype/noto", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "1", "-shortest", "-movflags", "+faststart", "ahwar_video.mp4"])
 os.makedirs("review", exist_ok=True)
+import subprocess as _sp
+open("review/loudness.txt","w").write(_sp.run(["ffmpeg","-nostats","-i",AUDIO,"-af","ebur128=peak=true","-f","null","-"],capture_output=True,text=True).stderr[-700:])
 run(["ffmpeg", "-y", "-loglevel", "error", "-i", "ahwar_video.mp4", "-t", "15", "-c", "copy", "review/first15.mp4"])
 for k, i in enumerate([0, 5, 12, 20, 33, 50]):
     run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{starts[i]+8:.1f}", "-i", "ahwar_video.mp4", "-frames:v", "1", f"review/frame_{k}_p{i}.jpg"])
