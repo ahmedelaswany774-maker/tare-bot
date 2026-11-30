@@ -20,7 +20,11 @@ for i in range(59):
 lst.append("w/tail.wav")
 open("w/list.txt","w").write("".join(f"file '{os.path.abspath(x)}'\n" for x in lst))
 AUDIO = "ahwar_audio.mp3"
-subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i","w/list.txt","-af","loudnorm=I=-16:TP=-1.5:LRA=11","-codec:a","libmp3lame","-b:a","64k",AUDIO],check=True)
+subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i","w/list.txt","-c:a","pcm_s16le","w/raw.wav"],check=True)
+_m = subprocess.run(["ffmpeg","-nostats","-i","w/raw.wav","-af","loudnorm=I=-16:TP=-2:LRA=11:print_format=json","-f","null","-"],capture_output=True,text=True).stderr
+_j = json.loads(_m[_m.rindex("{"):_m.rindex("}")+1])
+_af = ("loudnorm=I=-16:TP=-2:LRA=11:measured_I=%s:measured_TP=%s:measured_LRA=%s:measured_thresh=%s:offset=%s:linear=true,alimiter=limit=0.80:level=false" % (_j["input_i"],_j["input_tp"],_j["input_lra"],_j["input_thresh"],_j["target_offset"]))
+subprocess.run(["ffmpeg","-y","-v","error","-i","w/raw.wav","-af",_af,"-codec:a","libmp3lame","-b:a","96k",AUDIO],check=True)
 TOTAL = _dur(AUDIO)
 print("audio total", TOTAL, flush=True)
 Q = ["reeds marsh water sunrise mist","small boat on calm water reeds","reed house hut water","fishing net water boat empty",
@@ -38,7 +42,7 @@ Q = ["reeds marsh water sunrise mist","small boat on calm water reeds","reed hou
 "night boat lantern river","reeds moonlight","old stamp seal wax","paper wax seal closeup",
 "river bank morning mist","tea kettle fire outdoors","wooden boat water morning","night stars water reeds",
 "large boat river dusk","lantern boat river night","dark water ripples"]
-BAD = re.compile(r"dome|cathedral|castle|palace|church|tower|china|chinese|jiufen|vienna|paris|parisian|ganges|turk|malatya|los-angeles|angeles|tropical|jungle|forest|mansion|temple|mosque|pagoda|japan|kyoto|tokyo|europe|london|new-york|swiss|alps|bali|indonesia|asian|chinese|japan|korea|thai|india|african|europe|church|temple|snow|christmas|ski|face|portrait|smil|laugh|child|kid|baby|girl|boy|woman|women|man-|-man|men|people|crowd|couple|family|group|team|student|wedding|dance|party", re.I)
+BAD = re.compile(r"lantern|festival|bosphorus|chapel|barn|autumn|spice|bazaar|french|austria|cruise|mount|harbor|harbour|pumpkin|archway|bridge|city|kayak|canoe|huts|village|ferry|bonfire|candle|torch|cave|gutter|drill|gun|keyboard|film|dome|cathedral|castle|palace|church|tower|china|chinese|jiufen|vienna|paris|parisian|ganges|turk|malatya|los-angeles|angeles|tropical|jungle|forest|mansion|temple|mosque|pagoda|japan|kyoto|tokyo|europe|london|new-york|swiss|alps|bali|indonesia|asian|chinese|japan|korea|thai|india|african|europe|church|temple|snow|christmas|ski|face|portrait|smil|laugh|child|kid|baby|girl|boy|woman|women|man-|-man|men|people|crowd|couple|family|group|team|student|wedding|dance|party", re.I)
 pieces = json.load(open("ahwar_pieces.json", encoding="utf-8"))
 assert len(Q) == len(pieces) == len(durs)
 starts, t = [], 0.0
@@ -133,7 +137,7 @@ run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", "
      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-ac", "1", "-shortest", "-movflags", "+faststart", "ahwar_video.mp4"])
 os.makedirs("review", exist_ok=True)
 import subprocess as _sp
-open("review/loudness.txt","w").write(_sp.run(["ffmpeg","-nostats","-i",AUDIO,"-af","ebur128=peak=true","-f","null","-"],capture_output=True,text=True).stderr[-700:])
+open("review/loudness.txt","w").write(_sp.run(["ffmpeg","-nostats","-i","ahwar_video.mp4","-af","ebur128=peak=true","-f","null","-"],capture_output=True,text=True).stderr[-700:])
 run(["ffmpeg", "-y", "-loglevel", "error", "-i", "ahwar_video.mp4", "-t", "15", "-c", "copy", "review/first15.mp4"])
 for k, i in enumerate([0, 5, 12, 20, 33, 50]):
     run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{starts[i]+8:.1f}", "-i", "ahwar_video.mp4", "-frames:v", "1", f"review/frame_{k}_p{i}.jpg"])
