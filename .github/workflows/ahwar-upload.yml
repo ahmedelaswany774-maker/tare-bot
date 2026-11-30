@@ -1,0 +1,69 @@
+name: Ahwar part 1 render and upload (branch only)
+on:
+  push:
+    branches: [saja-upload]
+    paths: [".github/workflows/ahwar-upload.yml", "ahwar_approved.flag"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    outputs:
+      approved: ${{ steps.g.outputs.approved }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - id: g
+        run: |
+          if [ -s ahwar_approved.flag ]; then echo "approved=true" >> "$GITHUB_OUTPUT"; else echo "approved=false" >> "$GITHUB_OUTPUT"; fi
+  render:
+    needs: gate
+    if: ${{ needs.gate.outputs.approved == 'false' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: episode-dry-ahwar
+          path: src
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
+        with:
+          python-version: '3.11'
+      - run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-extra libraqm0 libfribidi0
+          pip install requests pillow arabic-reshaper python-bidi
+      - name: Render (no upload)
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+        run: python build_ahwar.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ahwar_video
+          path: |
+            ahwar_video.mp4
+            ahwar_thumb.jpg
+            licenses.json
+            review/*
+  upload:
+    needs: gate
+    if: ${{ needs.gate.outputs.approved == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b
+        with:
+          python-version: '3.11'
+      - run: pip install google-api-python-client google-auth google-auth-oauthlib
+      - name: Fetch rendered video from the approved render run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$(tr -d '[:space:]' < ahwar_approved.flag)" -n ahwar_video -D dl
+      - name: Upload
+        env:
+          YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
+          VIDEO: dl/ahwar_video.mp4
+          THUMB: dl/ahwar_thumb.jpg
+        run: python ahwar_upload.py
