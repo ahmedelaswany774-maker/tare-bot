@@ -69,3 +69,4 @@ jobs:
         run: python ahwar_upload.py
 # render v2: loudnorm -16 LUFS TP -1.5
 # render v3: loudnorm -16 committed
+# render v4: two-pass loudnorm + limiter, stricter clip filter
