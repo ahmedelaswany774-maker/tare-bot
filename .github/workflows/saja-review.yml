@@ -1,0 +1,30 @@
+name: Saja review extract (branch only)
+on:
+  push:
+    branches: [saja-upload]
+    paths: ["review_request.txt"]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  extract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Pull review files from the render run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          RID="$(tr -d '[:space:]' < review_request.txt)"
+          gh run download "$RID" -n saja_video -D dl
+          mkdir -p review_out
+          cp dl/review/* review_out/ || true
+          cp dl/licenses.json review_out/ || true
+          cp dl/saja_thumb.jpg review_out/ || true
+          ls -la review_out dl
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add review_out
+          git commit -m "Add Saja review files from run $RID"
+          git push origin HEAD:saja-upload
