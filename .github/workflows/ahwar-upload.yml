@@ -68,3 +68,4 @@ jobs:
           THUMB: dl/ahwar_thumb.jpg
         run: python ahwar_upload.py
 # render v2: loudnorm -16 LUFS TP -1.5
+# render v3: loudnorm -16 committed
