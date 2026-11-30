@@ -67,3 +67,4 @@ jobs:
           VIDEO: dl/saja_video.mp4
           THUMB: dl/saja_thumb.jpg
         run: python saja_upload.py
+# rerun 3
