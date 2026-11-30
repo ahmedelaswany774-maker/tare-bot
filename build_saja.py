@@ -23,17 +23,18 @@ AUDIO = "saja_audio.mp3"
 subprocess.run(["ffmpeg","-y","-v","error","-f","concat","-safe","0","-i","w/list.txt","-codec:a","libmp3lame","-b:a","64k",AUDIO],check=True)
 TOTAL = _dur(AUDIO)
 print("audio total", TOTAL, flush=True)
-Q = ["old house palm trees river dusk","young man mechanic garage working","hands bandage oil workshop closeup","woman standing doorway silhouette home",
-"men sitting tea gathering traditional","night street city lights walking","men talking sitting room arab","old photograph hands",
-"car driving city window rain","woman thinking window curtains","traditional house courtyard","woman cooking kitchen morning tea",
-"woman sewing machine hands","old library dusty books","old family photographs frame","woman sitting alone window night",
-"elderly men traditional clothing coffee","women sitting room talking","busy market street day","worried man hand on head",
-"woman walking dark warehouse night","old documents papers desk","two people arguing shadow","jewelry ring red stone box",
-"car arriving night headlights","crowd of men gathering night","men standing courtyard evening","man hand on shoulder sunset",
-"warehouse boxes night","doctor bandaging hand","men sitting circle meeting traditional","man walking field sunset",
-"old wooden door closing","burning papers fire","woman bed night lamp","old rusty metal box",
-"construction workers foundation concrete","man reading letter desk","night window hand envelope","envelope on table hands",
-"handwritten old letter closeup","guard lantern door night","phone ringing night"]
+Q = ["old house palm trees river dusk","car engine repair garage tools","oil rag workshop tools closeup","front door light hallway empty",
+"tea glasses table pouring","night street city lights empty","smoke curtain room lamp","old photograph frame table",
+"road driving car window rain","window curtains morning light","traditional house courtyard empty","tea kettle kitchen morning steam",
+"sewing machine fabric closeup","old library dusty books","old family photographs frame","empty room window night",
+"coffee pot traditional brass","empty living room carpet","market street day empty stalls","dark corridor lamp light",
+"dark warehouse night flashlight","old documents papers desk","shadow wall door night","jewelry ring red stone box",
+"car headlights night road","dark courtyard night lantern","courtyard evening palm trees","sunset river silhouette boat",
+"warehouse boxes night","medical bandage first aid table","carpet floor lamp room evening","field sunset reeds river",
+"old wooden door closing","burning papers fire","bed lamp night bedroom","old rusty metal box",
+"concrete foundation construction site","letter pen desk writing","envelope window night","envelope on table",
+"handwritten old letter closeup","lantern door night","old telephone night"]
+BAD = re.compile(r"bali|indonesia|asian|chinese|japan|korea|thai|india|african|europe|church|temple|snow|christmas|ski|face|portrait|smil|laugh|child|kid|baby|girl|boy|woman|women|man-|-man|men|people|crowd|couple|family|group|team|student|wedding|dance|party", re.I)
 pieces = json.load(open("saja_pieces.json", encoding="utf-8"))
 assert len(Q) == len(pieces) == len(durs)
 starts, t = [], 0.0
@@ -45,14 +46,14 @@ os.makedirs("clips", exist_ok=True); os.makedirs("segs", exist_ok=True)
 used, lic = set(), []
 H = {"Authorization": KEY}
 def search(q):
-    for qq in (q, "cinematic night city", "dark street night"):
+    for qq in (q, "old house interior dim", "night road empty"):
         r = requests.get("https://api.pexels.com/videos/search", headers=H,
             params={"query": qq, "orientation": "landscape", "per_page": 15, "size": "medium"}, timeout=40)
         if r.ok and r.json().get("videos"): return r.json()["videos"]
     return []
 def pick(videos):
     for v in videos:
-        if v["id"] in used or v.get("duration", 0) < 5: continue
+        if v["id"] in used or v.get("duration", 0) < 5 or BAD.search(v.get("url","")): continue
         fs = [f for f in v["video_files"] if f.get("width") and f.get("file_type") == "video/mp4"]
         if not fs: continue
         ok = sorted([f for f in fs if 1280 <= f["width"] <= 1920], key=lambda f: f["width"])
@@ -130,18 +131,9 @@ os.makedirs("review", exist_ok=True)
 run(["ffmpeg", "-y", "-loglevel", "error", "-i", "saja_video.mp4", "-t", "15", "-c", "copy", "review/first15.mp4"])
 for k, i in enumerate([0, 4, 12, 20, 33, 38]):
     run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{starts[i]+8:.1f}", "-i", "saja_video.mp4", "-frames:v", "1", f"review/frame_{k}_p{i}.jpg"])
-# thumbnail: frame of piece 20 + 2 words
-from PIL import Image, ImageDraw, ImageFont
-import arabic_reshaper
-from bidi.algorithm import get_display
+# thumbnail via libass (same renderer as subtitles)
 run(["ffmpeg", "-y", "-loglevel", "error", "-ss", f"{starts[20]+10:.1f}", "-i", "saja_video.mp4", "-frames:v", "1", "thumb_base.jpg"])
-im = Image.open("thumb_base.jpg").convert("RGB").resize((1280, 720))
-ov = Image.new("RGBA", im.size, (0, 0, 0, 0)); dr = ImageDraw.Draw(ov)
-dr.rectangle([0, 380, 1280, 720], fill=(0, 0, 0, 140))
-im = Image.alpha_composite(im.convert("RGBA"), ov); dr = ImageDraw.Draw(im)
-fnt = ImageFont.truetype("/usr/share/fonts/truetype/noto/NotoKufiArabic-Bold.ttf", 130)
-txt = get_display(arabic_reshaper.reshape("التوقيع مزوّر"))
-w = dr.textlength(txt, font=fnt)
-dr.text(((1280 - w) / 2, 470), txt, font=fnt, fill=(255, 224, 0), stroke_width=8, stroke_fill=(0, 0, 0))
-im.convert("RGB").save("saja_thumb.jpg", quality=90)
+open("thumb.ass", "w", encoding="utf-8").write(head.replace("Style: Hook,Noto Kufi Arabic,54","Style: Hook,Noto Kufi Arabic,120").replace("&H0000E0FF","&H0000E0FF") + "Dialogue: 0,0:00:00.00,0:00:05.00,Hook,,0,0,0,,{\\an2\\pos(640,640)}التوقيع مزوّر\n")
+run(["ffmpeg", "-y", "-loglevel", "error", "-i", "thumb_base.jpg", "-vf", "eq=brightness=-0.12,ass=thumb.ass:fontsdir=/usr/share/fonts/truetype/noto", "-frames:v", "1", "-q:v", "2", "saja_thumb.jpg"])
+run(["ffmpeg", "-y", "-loglevel", "error", "-ss", "2", "-i", "saja_video.mp4", "-frames:v", "1", "review/frame_hook_2s.jpg"])
 print("DONE")
