@@ -68,3 +68,4 @@ jobs:
           THUMB: dl/saja_thumb.jpg
         run: python saja_upload.py
 # rerun 3
+# render v3: people-free clips, libass thumbnail
