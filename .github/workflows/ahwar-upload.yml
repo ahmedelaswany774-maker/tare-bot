@@ -71,3 +71,4 @@ jobs:
 # render v3: loudnorm -16 committed
 # render v4: two-pass loudnorm + limiter, stricter clip filter
 # render v5: fallback clip queries
+# render v6: stricter clip filter, lower limiter
