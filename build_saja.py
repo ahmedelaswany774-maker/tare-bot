@@ -34,6 +34,7 @@ Q = ["old house palm trees river dusk","young man mechanic garage working","hand
 "old wooden door closing","burning papers fire","woman bed night lamp","old rusty metal box",
 "construction workers foundation concrete","man reading letter desk","night window hand envelope","envelope on table hands",
 "handwritten old letter closeup","guard lantern door night","phone ringing night"]
+pieces = json.load(open("saja_pieces.json", encoding="utf-8"))
 assert len(Q) == len(pieces) == len(durs)
 starts, t = [], 0.0
 for i, x in enumerate(durs):
