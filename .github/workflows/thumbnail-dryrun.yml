@@ -1,0 +1,153 @@
+name: Thumbnail DRY RUN
+
+# Branch-only test of the ES-035 thumbnail generator and product cards. Renders to a
+# downloadable artifact. No upload to YouTube/TikTok/Facebook, no secrets,
+# nothing committed back. Does not touch any publishing workflow.
+on:
+  push:
+    branches: [thumbnail-dryrun]
+    paths:
+      - "kombo-city-factory/thumbs/trigger/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  thumbs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: kombo-city-factory/thumbs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+        with:
+          python-version: "3.11"
+      - name: Install Pillow with libraqm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libraqm0 libfribidi0 libharfbuzz0b
+          python -m pip install --disable-pip-version-check pillow==12.3.0
+          python -c "from PIL import features, __version__; print('Pillow', __version__, 'raqm', features.check('raqm'))"
+          python -c "from PIL import features; import sys; sys.exit(0 if features.check('raqm') else 1)"
+      - name: Render thumbnails (no upload)
+        run: |
+          mkdir -p out
+          python make_thumb.py --title "ازاي تعرف إن موبايلك متراقب" --chip "خصوصية" --sub "٣ علامات تكشفها فورًا" --out out/privacy_youtube.png
+          python make_thumb.py --title "ازاي تعرف إن موبايلك متراقب" --chip "خصوصية" --sub "٣ علامات تكشفها فورًا" --platform tiktok --out out/privacy_tiktok.png
+          python make_thumb.py --title "تطبيقات الخلفية بتستهلك بطاريتك" --chip "تقني" --out out/background_apps_youtube.png
+      - name: Guard check (all of these must be refused)
+        run: |
+          fail=0
+          while IFS= read -r t; do
+            [ -z "$t" ] && continue
+            if python make_thumb.py --title "$t" --out out/should_not_exist.png >/dev/null 2>&1; then
+              echo "GUARD FAILED, accepted: $t"; fail=1
+            else
+              echo "refused: $t"
+            fi
+          done <<'LIST'
+          أحسن سماعة
+          أحسن سماعة بـ299 ج
+          إحسن سماعه
+          أرخص موبايل
+          ارخـــص موبايل
+          افضل لابتوب
+          أفضل لابتوب
+          سماعة بـ299
+          سماعة بـــ299
+          سماعة ب٣٠٠
+          موبايل ٢٩٩ جنيه
+          اقل من ٣٠٠
+          LIST
+          test ! -e out/should_not_exist.png || fail=1
+          # controls: clean titles must be accepted (exit 0) and produce a file
+          while IFS= read -r t; do
+            [ -z "$t" ] && continue
+            if python make_thumb.py --title "$t" --out out/control.png >/dev/null 2>&1 && test -s out/control.png; then
+              echo "accepted (control ok): $t"
+            else
+              echo "CONTROL FAILED, wrongly refused: $t"; fail=1
+            fi
+            rm -f out/control.png
+          done <<'OKLIST'
+          ازاي تعرف إن موبايلك متراقب
+          توب 5 تطبيقات مجانية
+          ٣ علامات جديدة
+          OKLIST
+          [ "$fail" = 0 ] && echo "guard ok"
+          exit $fail
+      - name: Upload preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: thumbnail-dryrun
+          if-no-files-found: error
+          path: kombo-city-factory/thumbs/out/*.png
+
+  cards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: kombo-city-factory/thumbs
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Set up Python
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38
+        with:
+          python-version: "3.11"
+      - name: Install Pillow with libraqm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libraqm0 libfribidi0 libharfbuzz0b
+          python -m pip install --disable-pip-version-check pillow==12.3.0
+          python -c "from PIL import features; import sys; print('raqm', features.check('raqm')); sys.exit(0 if features.check('raqm') else 1)"
+      - name: Fonts and code-drawn product renders
+        run: |
+          python -c "import gen_cards; gen_cards.ensure_runtime()"
+          python draw_products.py
+      - name: Guards (must be refused)
+        run: |
+          mkdir -p out
+          fail=0
+          python - <<'PY'
+          import json, datetime as dt
+          c = json.load(open("trigger/cards.json", encoding="utf-8"))
+          old = dict(c); old["browser_read_at_utc"] = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=90)).strftime("%Y-%m-%dT%H:%M:%SZ")
+          json.dump(old, open("/tmp/stale.json", "w"))
+          bad = dict(c); bad["browser_url"] = "https://example.com/other"
+          json.dump(bad, open("/tmp/wrongurl.json", "w"))
+          nop = dict(c); nop.pop("browser_price", None)
+          nop["url"] = "https://invalid.example/none"; nop["browser_url"] = nop["url"]
+          json.dump(nop, open("/tmp/noprice.json", "w"))
+          dis = dict(c); dis["browser2_price"] = int(c["browser_price"]) + 10; dis["browser2_url"] = c["url"]
+          dis["browser2_read_at_utc"] = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          json.dump(dis, open("/tmp/disagree.json", "w"))
+          PY
+          for f in stale wrongurl noprice disagree; do
+            if python card_live.py --config /tmp/$f.json --out out/guard_$f.png --evidence /tmp/ev_$f.json >/dev/null 2>&1; then
+              echo "GUARD FAILED, accepted: $f"; fail=1
+            else
+              echo "refused: $f"
+            fi
+            test ! -e out/guard_$f.png || fail=1
+            grep -q '"status": "REFUSED"' /tmp/ev_$f.json || { echo "no refusal evidence: $f"; fail=1; }
+          done
+          [ "$fail" = 0 ] && echo "card guards ok"
+          exit $fail
+      - name: Build live-price card (no upload)
+        run: python card_live.py --config trigger/cards.json --out out/card_live.png --evidence out/price_evidence.json
+      - name: Upload card preview
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: card-dryrun
+          if-no-files-found: ignore
+          path: |
+            kombo-city-factory/thumbs/out/card_live.png
+            kombo-city-factory/thumbs/out/price_evidence.json
