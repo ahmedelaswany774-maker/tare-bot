@@ -54,9 +54,10 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5
         with:
+          # pip caching is intentionally disabled: when the production gate skips,
+          # no pip install runs, so setup-python's post-job cache save fails the
+          # whole job with "Cache folder path ... doesn't exist on disk".
           python-version: '3.11'
-          cache: pip
-          cache-dependency-path: requirements-story.txt
       - name: Check for a complete eligible episode (no paid generation)
         id: preflight
         run: |
