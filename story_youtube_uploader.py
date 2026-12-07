@@ -25,6 +25,7 @@ TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
+DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"}
 METADATA_PATH = "story_metadata.json"
 STATE_PATH = "upload_state.json"
 SERIES_MANIFEST_PATH = os.environ.get("SERIES_MANIFEST_PATH", "content/series/real_stories.json")
@@ -749,6 +750,23 @@ if PUBLISH_DELAY_MINUTES > 0:
         datetime.now(timezone.utc) + timedelta(minutes=PUBLISH_DELAY_MINUTES)
     ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     privacy_status = "private"
+
+if DRY_RUN:
+    # Master-only run: render everything, write the state file, and stop before
+    # any YouTube call. The manifest is left untouched so the episode stays
+    # eligible and a later real run can publish it.
+    save_json(STATE_PATH, {
+        "status": "dry_run",
+        "dry_run": True,
+        "youtube_video_id": None,
+        "youtube_url": None,
+        "privacy_status": "not_uploaded",
+        "video_title": video_title[:100],
+        "episode_number": episode.get("episode_number"),
+        "verified_handle": channel_handle,
+    })
+    print("::notice::DRY_RUN=1: master built, YouTube upload skipped (no video was sent to YouTube).")
+    raise SystemExit(0)
 
 request = youtube.videos().insert(
     part="snippet,status",
