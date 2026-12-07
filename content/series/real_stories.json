@@ -16,7 +16,8 @@
     "تُحمى خصوصية الأشخاص غير المعروفين ولا تُكشف بيانات تعريفية غير ضرورية.",
     "تُستخدم صور ومقاطع وموسيقى أصلية أو مرخصة للاستخدام المقصود.",
     "لا يتم الرفع قبل مراجعة بشرية للنص والفيديو والمصادر وحقوق الاستخدام.",
-    "كل رقم إحصائي يُقال بالحروف في السرد ويُعرض بالأرقام على الشاشة في الوقت نفسه، مع ذكر سنة الرقم إذا كان قديمًا."
+    "كل رقم إحصائي يُقال بالحروف في السرد ويُعرض بالأرقام على الشاشة في الوقت نفسه، مع ذكر سنة الرقم إذا كان قديمًا.",
+    "أي تاريخ قانون أو نص مادة يُتحقق منه من نص القانون في الجريدة الرسمية، لا من خبر صحفي."
   ],
   "playlist_title": "قصص واقعية | حكايات أسرية وقضايا اجتماعية موثقة",
   "episodes": [
@@ -1919,6 +1920,11 @@
           "title": "أول حكم بحبس مصري رفض توزيع الميراث على شقيقاته (فيديو)",
           "publisher": "إرم نيوز",
           "url": "https://www.eremnews.com/society/1487265"
+        },
+        {
+          "title": "قانون رقم 219 لسنة 2017 بتعديل بعض أحكام القانون رقم 77 لسنة 1943 بشأن المواريث",
+          "publisher": "الجريدة الرسمية — العدد 52 مكرر أ",
+          "url": "https://www.laweg.net/framePlain.aspx?NID=137195"
         }
       ],
       "published": false,
@@ -1932,7 +1938,7 @@
       ],
       "script_path": "content/drafts/verified_real/episode-62.md",
       "draft_status": "script_written_pending_salah_review",
-      "draft_word_count": 1105
+      "draft_word_count": 1298
     },
     {
       "episode_id": "social-63-story-63",
@@ -1956,6 +1962,11 @@
           "title": "شقيقة تسترد حقها في ريع عقار والدها",
           "publisher": "اليوم السابع",
           "url": "https://www.youm7.com/story/2021/4/19/قول-للى-أكل-الحرام-يخاف-المحكمة-تقضى-لسيدة-بأحقيتها-في/5282346"
+        },
+        {
+          "title": "بعد حرمان شقيقها.. المحكمة تقضى لسيدة بأحقيتها في ريع عقار والدها المتوفى",
+          "publisher": "صوت الأمة",
+          "url": "https://www.soutalomma.com/Article/967905"
         }
       ],
       "published": false,
@@ -1968,8 +1979,8 @@
         "قضت المحكمة بمبلغ عن نصيبها في أحد العقارين.."
       ],
       "script_path": "content/drafts/verified_real/episode-63.md",
-      "draft_status": "deferred_gemini_error_pending_continuation",
-      "draft_word_count": 0
+      "draft_status": "script_written_pending_salah_review",
+      "draft_word_count": 1109
     },
     {
       "episode_id": "social-64-story-64",
