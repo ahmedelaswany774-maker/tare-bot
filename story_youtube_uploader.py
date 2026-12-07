@@ -510,21 +510,42 @@ def _make_audio_xtts():
     os.remove(list_path)
 
 
-def _fish_post(payload):
-    """One Fish Audio TTS call. Falls back to the plain payload when the service
-    rejects the prosody block, so a pacing failure can never kill a render."""
+def _fish_post(payload, attempts=3):
+    """One Fish Audio TTS call, retried on network drops. A chunked response
+    that ends prematurely is a transport error, not a bad request, so the same
+    payload is safe to send again. Falls back to the plain payload when the
+    service rejects the prosody block, so pacing can never kill a render."""
     headers = {
         "Authorization": f"Bearer {FISH_API_KEY}",
         "Content-Type": "application/json",
         "model": FISH_MODEL,
     }
-    resp = requests.post(FISH_TTS_URL, headers=headers, json=payload, timeout=180)
-    if resp.status_code >= 400 and "prosody" in payload:
-        print(f"::warning::Fish رفض إعداد السرعة ({resp.status_code})؛ الجزء ده هيتولد بالسرعة الطبيعية.")
-        payload = {k: v for k, v in payload.items() if k != "prosody"}
-        resp = requests.post(FISH_TTS_URL, headers=headers, json=payload, timeout=180)
-    resp.raise_for_status()
-    return resp.content
+    last_exc = None
+    for attempt in range(1, attempts + 1):
+        body = dict(payload)
+        try:
+            resp = requests.post(FISH_TTS_URL, headers=headers, json=body, timeout=300)
+            if resp.status_code >= 400 and "prosody" in body:
+                print(f"::warning::Fish رفض إعداد السرعة ({resp.status_code})؛ الجزء ده هيتولد بالسرعة الطبيعية.")
+                body = {k: v for k, v in body.items() if k != "prosody"}
+                resp = requests.post(FISH_TTS_URL, headers=headers, json=body, timeout=300)
+            resp.raise_for_status()
+            content = resp.content
+            if not content or len(content) < 2000:
+                raise requests.exceptions.ChunkedEncodingError(
+                    f"Fish رجّع {len(content)} بايت فقط"
+                )
+            return content
+        except requests.exceptions.RequestException as exc:
+            last_exc = exc
+            if attempt < attempts:
+                wait = 5 * attempt
+                print(f"::warning::Fish انقطع ({exc.__class__.__name__}: {exc})؛ "
+                      f"إعادة محاولة {attempt}/{attempts - 1} بعد {wait} ثانية.")
+                time.sleep(wait)
+                continue
+            raise
+    raise last_exc
 
 
 def _make_audio_fish():
