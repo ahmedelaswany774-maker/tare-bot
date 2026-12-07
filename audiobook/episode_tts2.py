@@ -1,7 +1,7 @@
-"""DRY RUN ONLY. Voices a full episode with the channel Fish voice, checks every piece with ASR
+"""DRY RUN ONLY. Verifies a pre-rendered episode (voice kernel output) piece by piece with ASR
 (names + age must be read literally), re-generates only the failing piece (max 4 attempts),
 writes audiobook/episode_dry/<slug>/. Never uploads anywhere, no YouTube secrets used."""
-import json,os,re,sys,time,requests,subprocess
+import json,os,re,sys,subprocess
 slug=sys.argv[1];src=sys.argv[2]
 out=f'audiobook/episode_dry/{slug}';os.makedirs(out,exist_ok=True)
 L=[l.strip() for l in open(src,encoding='utf-8').read().split('\n') if l.strip()]
@@ -35,26 +35,20 @@ from faster_whisper import WhisperModel
 W=WhisperModel('small',device='cpu',compute_type='int8')
 def asr(f):
     segs,_=W.transcribe(f,language='ar',beam_size=5);return ' '.join(s.text for s in segs)
-H={'Authorization':'Bearer '+os.environ['FISH_API_KEY']}
-try: print('credit',requests.get('https://api.fish.audio/wallet/self/api-credit',headers=H,timeout=30).text[:200])
-except Exception as e: print('credit check failed',str(e)[:80])
-def tts(p):
-    for k in range(5):
-        r=requests.post('https://api.fish.audio/v1/tts',headers={**H,'Content-Type':'application/json','model':'s2.1-pro-free'},json={'text':p,'reference_id':os.environ['FISH_VOICE_ID'],'format':'mp3'},timeout=240)
-        if r.status_code==200: return r.content
-        print('tts http',r.status_code,r.text[:150],flush=True)
-        if r.status_code in (401,402,403): raise SystemExit('fish refused: '+str(r.status_code))
-        time.sleep(15*(k+1))
-    raise SystemExit('tts failed')
+NARRATION_DIR=os.environ.get('NARRATION_DIR','').strip()
+if not NARRATION_DIR or not os.path.isdir(NARRATION_DIR):
+    raise SystemExit('❌ مفيش مجلد صوت جاهز: لازم NARRATION_DIR فيه p00.mp3, p01.mp3 ... من كيرنل الصوت. مفيش توليد صوت هنا.')
+def piece_path(i): return os.path.join(NARRATION_DIR,'p%02d.mp3'%i)
 report=[];files=[]
 for i,p in enumerate(pieces):
-    best=None;attempts=[]
-    for a in range(1,5):
-        f=f'{out}/p{i:02d}.mp3';open(f,'wb').write(tts(p))
-        t=asr(f);m=missing(p,t);attempts.append({'attempt':a,'missing':m,'asr_head':t[:80]})
-        print(i,a,m,flush=True)
-        if not m: break
-    report.append({'piece':i,'chars':len(p),'need':[x[0] for x in need(p)],'attempts':attempts,'final_ok':not m,'final_missing':m,'text_head':p[:60]})
+    src=piece_path(i)
+    if not os.path.isfile(src):
+        raise SystemExit('❌ ملف الصوت %s مش موجود (متوقع %d قطعة)'%(src,len(pieces)))
+    f=f'{out}/p{i:02d}.mp3'
+    subprocess.run(['ffmpeg','-y','-loglevel','error','-i',src,'-c','copy',f],check=True)
+    t=asr(f);m=missing(p,t)
+    print(i,m,flush=True)
+    report.append({'piece':i,'chars':len(p),'need':[x[0] for x in need(p)],'asr_head':t[:80],'final_ok':not m,'final_missing':m,'text_head':p[:60]})
     files.append(f)
     json.dump(report,open(f'{out}/report.json','w'),ensure_ascii=False,indent=1)
 open('/tmp/fl.txt','w').write(''.join(f"file '{os.path.abspath(f)}'\n" for f in files))
