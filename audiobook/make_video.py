@@ -121,9 +121,9 @@ def record_title(title: str) -> None:
         fh.write(title.strip() + "\n")
 
 
-def channel_titles(yt) -> set:
+def channel_titles(yt) -> dict:
     """سجل دائم + قائمة الرفع كاملة. أي فشل في القائمة = استثناء (fail closed)."""
-    titles = ledger_titles()
+    titles = {key: {"title": key, "id": ""} for key in ledger_titles()}
     uploads = (
         yt.channels()
         .list(part="contentDetails", mine=True)
@@ -136,12 +136,43 @@ def channel_titles(yt) -> set:
             .list(part="snippet", playlistId=uploads, maxResults=50, pageToken=token)
             .execute()
         )
-        titles |= {norm_title(i["snippet"]["title"]) for i in page.get("items", [])}
+        for item in page.get("items", []):
+            snippet = item.get("snippet", {})
+            titles[norm_title(snippet.get("title", ""))] = {
+                "title": snippet.get("title", ""),
+                "id": (snippet.get("resourceId", {}) or {}).get("videoId", ""),
+            }
         token = page.get("nextPageToken")
         if not token:
             return titles
 
+PART_RE = re.compile(r"(?:\bpart\b|\bالجزء\b|\bبارت\b|\bج\b)\s*[0-9]+\s*$")
+
+
+def root_title(value: str) -> str:
+    """العنوان من غير رقم الجزء: «... Part 2» و«... Part 1» ليهم نفس الجذر."""
+    text = norm_title(value)
+    previous = None
+    while previous != text:
+        previous = text
+        text = PART_RE.sub("", text).strip(" |-")
+    return text
+
+
+def duplicate_root_warning(title: str, existing) -> str:
+    """سلسلة أجزاء مش تكرار — بس اللوج لازم يقول إن الجذر موجود."""
+    root = root_title(title)
+    if not root:
+        return ""
+    for known_norm, info in existing.items():
+        if root_title(info["title"]) == root and known_norm != norm_title(title):
+            return f"جذر مكرر: {info['title']} — {info.get('id', '')}"
+    return ""
+
+
 existing = channel_titles(yt)  # بيرمي استثناء لو القائمة مش مقروءة: مفيش رفع بالشك
+_w = duplicate_root_warning(cfg['title'], existing)
+if _w: print('WARNING:', _w)
 if norm_title(cfg['title']) in existing: raise SystemExit('DUPLICATE TITLE on channel, not uploading')
 body={'snippet':{'title':cfg['title'],'description':cfg['description'],'tags':cfg['tags'],'categoryId':'24','defaultLanguage':'ar','defaultAudioLanguage':'ar'},
  'status':{'privacyStatus':os.getenv('PRIVACY','public'),'selfDeclaredMadeForKids':False,'containsSyntheticMedia':True}}
