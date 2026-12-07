@@ -824,6 +824,133 @@ def split_number_label(text: str) -> tuple[str, str]:
 
 
 
+_SENT_SPLIT = re.compile(r"(?<=[.؟!])\s+")
+_STEM_SUFFIXES = ("ية", "ات", "ين", "ون", "ها", "هم", "ال", "ة", "ه", "ي", "ا", "و")
+
+
+def _norm_word(word: str) -> str:
+    word = word.strip("،.؛؟!«»()[]\"'ـ ")
+    word = word.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا")
+    word = word.replace("ى", "ي").replace("ة", "ه")
+    return word
+
+
+def _stem(word: str) -> str:
+    word = _norm_word(word)
+    if word.startswith("ال") and len(word) > 4:
+        word = word[2:]
+    for suffix in _STEM_SUFFIXES:
+        if len(word) > 4 and word.endswith(suffix):
+            word = word[: -len(suffix)]
+            break
+    return word
+
+
+def _card_keywords(text: str) -> list[str]:
+    number, label = split_number_label(text)
+    words = [w for w in re.split(r"[\s،.]+", label) if w]
+    keys = []
+    for w in words:
+        if _norm_word(w) in _STOPWORDS:
+            continue
+        s = _stem(w)
+        if len(s) >= 2:
+            keys.append(s)
+    return keys
+
+
+def card_word_positions(card_texts: list[str], script_text: str):
+    """Where each card's words are spoken, as a word index into the narration.
+
+    The narration spells its numbers out, so a figure cannot be matched to its
+    text. The card's own label is matched instead, sentence by sentence, in the
+    order the cards were written: a card never lands before the card above it,
+    and cards spoken inside one long sentence step through it together.
+    """
+    body = _narration_only(script_text)
+    sentences = [s for s in _SENT_SPLIT.split(body) if s.strip()]
+    offsets, running = [], 0
+    for sentence in sentences:
+        offsets.append(running)
+        running += len(sentence.split())
+    total_words = max(running, 1)
+    stems = [[_stem(w) for w in s.split()] for s in sentences]
+
+    positions, prev_word, last_sentence = [], -1, 0
+    for text in card_texts:
+        keys = set(_card_keywords(text))
+        found = found_word = None
+        if keys:
+            for i in range(last_sentence, len(sentences)):
+                for j, word in enumerate(stems[i]):
+                    if word in keys:
+                        found, found_word = i, j
+                        break
+                if found is not None:
+                    break
+        if found is None:
+            positions.append(min(prev_word + 20, total_words - 1))
+            prev_word = positions[-1]
+            continue
+        if found == last_sentence and prev_word >= offsets[found] + found_word:
+            # same sentence as the card above: step a few words past it
+            found_word = min(prev_word - offsets[found] + 4,
+                             max(len(stems[found]) - 1, 0))
+        index = offsets[found] + found_word
+        positions.append(index)
+        prev_word, last_sentence = index, found
+    return positions, total_words
+
+
+def _pack_timeline(desired, duration, gap, end_limit, first_start):
+    placed, prev_end = [], 0.0
+    for index, text, want_start in desired:
+        want_start = min(want_start, end_limit - duration)
+        start = max(want_start, first_start) if not placed else want_start
+        if start < prev_end + gap:
+            start = prev_end + gap
+        if start + duration > end_limit:
+            return None
+        placed.append({"index": index, "text": text, "start": round(start, 2),
+                       "duration": round(duration, 2)})
+        prev_end = start + duration
+    return placed
+
+
+def card_timeline(card_texts: list[str], script_text: str, audio_duration: float,
+                  first_start: float = 8.0, gap: float = 0.4,
+                  min_duration: float = 3.0, max_duration: float = 5.0) -> list[dict]:
+    """Each card gets a short window where its number is spoken, not a share of
+    the whole video. The footage runs between the cards; the window shrinks
+    toward `min_duration` only when the narration speaks the next number sooner
+    than that, and a card with no room left before the end is dropped."""
+    positions, total_words = card_word_positions(card_texts, script_text)
+    desired = []
+    for index, (text, pos) in enumerate(zip(card_texts, positions)):
+        if pos is None:
+            print(f"كارت ملقاش مكانه في السرد — اتشال من التايم لاين: {text}")
+            continue
+        desired.append((index, text, (pos / total_words) * audio_duration))
+    end_limit = audio_duration - 1.5
+    chosen = None
+    step = max_duration
+    while step >= min_duration - 1e-6:
+        chosen = _pack_timeline(desired, step, gap, end_limit, first_start)
+        if chosen:
+            break
+        step -= 0.5
+    if not chosen:
+        chosen = []
+    covered = sum(item["duration"] for item in chosen)
+    print(f"تايم لاين الكروت: {len(chosen)} كارت، مدة الكارت {step:.1f} ث، "
+          f"تغطية {covered:.0f} ث ({covered / max(audio_duration, 1) * 100:.0f}% "
+          f"من {audio_duration:.0f} ث)")
+    if len(chosen) < len(desired):
+        lost = [t for _, t, _ in desired if t not in {c["text"] for c in chosen}]
+        print(f"كروت ملقيتش لها وقت: {len(lost)} — {', '.join(lost)}")
+    return chosen
+
+
 def build_cards(texts: list[str], out_dir: str = "cards", style: str | None = None) -> list[str]:
     Path(out_dir).mkdir(parents=True, exist_ok=True)
     if style == "number":
