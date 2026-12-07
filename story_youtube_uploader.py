@@ -689,11 +689,27 @@ print(f"تم تحميل {len(clip_files)} مقطع فيديو")
 
 video_clips_paths = clip_files
 
+# الكروت بتتبني قبل أي رندر: كاجل كمان بيرندرها، مش الستوك بس.
+from story_cards import build_cards, card_texts_from_notes, card_texts_from_script
+
+card_texts = []
+_script_path = episode.get("script_path") if isinstance(episode, dict) else None
+if _script_path and Path(_script_path).is_file():
+    card_texts = card_texts_from_notes(Path(_script_path).read_text(encoding="utf-8"))
+if card_texts:
+    print(f"كروت من قايمة ملاحظات المونتاج: {len(card_texts)} كارت")
+else:
+    card_texts = card_texts_from_script(story_text)
+    print("مفيش قايمة كروت في الملاحظات — الكروت هتتقسم من السرد")
+card_files = build_cards(card_texts, "cards")
+print(f"اتعملت {len(card_files)} كارت نصي للهوية")
+
 try:
     from kaggle_client import render_video_via_kaggle
     kaggle_success = render_video_via_kaggle(
         audio_path="story.mp3",
         clip_files=video_clips_paths,
+        card_files=card_files,
         target_duration=target_duration,
         output_path="story.mp4",
     )
@@ -703,11 +719,7 @@ except Exception as e:
 
 if not kaggle_success:
     print("↩️ هنكمل الرندر محليًا (Kaggle مش متاح أو فشل)...")
-    from story_cards import build_cards, card_texts_from_script, is_safe_visual
-
-    card_texts = card_texts_from_script(story_text)
-    card_files = build_cards(card_texts, "cards")
-    print(f"اتعملت {len(card_files)} كارت نصي للهوية")
+    from story_cards import is_safe_visual
 
     clip_seconds = 6.0
     usable_clips = clip_files[:5]
