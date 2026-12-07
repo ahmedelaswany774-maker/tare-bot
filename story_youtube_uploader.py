@@ -11,7 +11,8 @@ import traceback
 from datetime import datetime, timedelta, timezone
 import edge_tts
 from story_pacing import plan_chunks, episode_wpm, WPM_MIN, WPM_MAX
-from moviepy import VideoFileClip, ImageClip, concatenate_videoclips, AudioFileClip
+from moviepy import (VideoFileClip, ImageClip, ColorClip, concatenate_videoclips,
+                     AudioFileClip)
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 from google.oauth2.credentials import Credentials
@@ -690,7 +691,8 @@ print(f"تم تحميل {len(clip_files)} مقطع فيديو")
 video_clips_paths = clip_files
 
 # الكروت بتتبني قبل أي رندر: كاجل كمان بيرندرها، مش الستوك بس.
-from story_cards import build_cards, card_texts_from_notes, card_texts_from_script
+from story_cards import (build_cards, card_texts_from_notes, card_texts_from_script,
+                            card_timeline)
 
 card_texts = []
 _script_path = episode.get("script_path") if isinstance(episode, dict) else None
@@ -706,12 +708,19 @@ else:
 card_files = build_cards(card_texts, "cards", style=card_style)
 print(f"اتعملت {len(card_files)} كارت نصي للهوية")
 
+# الكارت بيظهر في اللحظة اللي رقمه بيتقال فيها، وبعدها ترجع الصورة.
+_script_raw = ""
+if _script_path and Path(_script_path).is_file():
+    _script_raw = Path(_script_path).read_text(encoding="utf-8")
+card_plan = card_timeline(card_texts, _script_raw or story_text, target_duration)
+
 try:
     from kaggle_client import render_video_via_kaggle
     kaggle_success = render_video_via_kaggle(
         audio_path="story.mp3",
         clip_files=video_clips_paths,
         card_files=card_files,
+        card_timeline=card_plan,
         target_duration=target_duration,
         output_path="story.mp4",
     )
@@ -723,25 +732,36 @@ if not kaggle_success:
     print("↩️ هنكمل الرندر محليًا (Kaggle مش متاح أو فشل)...")
     from story_cards import is_safe_visual
 
-    clip_seconds = 6.0
-    usable_clips = clip_files[:5]
-    cards_total = max(target_duration - clip_seconds * len(usable_clips), 1.0)
-    per_card = cards_total / max(len(card_files), 1)
-    # الستوك في أول ٣ دقايق بس، وبعدها كارت ورا كارت
-    cards_in_window = max(1, min(len(card_files), int(180 / per_card)))
-    every = max(1, cards_in_window // max(len(usable_clips), 1)) if usable_clips else 0
-    print(f"كروت: {len(card_files)} (مدة الكارت {per_card:.1f} ث) | مقاطع: {len(usable_clips)} كل {every} كارت في أول ٣ دقايق")
+    usable_clips = [VideoFileClip(path).resized(width=1280) for path in clip_files[:5]]
+    print(f"كروت: {len(card_plan)} من {len(card_files)} | مقاطع: {len(usable_clips)}")
+
+    def _fill_local(need):
+        parts, total, k = [], 0.0, 0
+        while total < need - 1e-3:
+            if usable_clips:
+                clip = usable_clips[k % len(usable_clips)]
+                take = min(clip.duration, need - total)
+                try:
+                    parts.append(clip.subclipped(0, take))
+                except AttributeError:
+                    parts.append(clip.subclip(0, take))
+            else:
+                parts.append(ColorClip((1280, 720), color=(4, 8, 13)).with_duration(need - total))
+                take = need - total
+            total += take
+            k += 1
+        return concatenate_videoclips(parts, method="chain")
 
     segments = []
-    ci = 0
-    elapsed = 0.0
-    for i, path in enumerate(card_files):
-        segments.append(ImageClip(path).with_duration(per_card))
-        elapsed += per_card
-        if usable_clips and ci < len(usable_clips) and elapsed < 180 and i % every == 0:
-            clip = VideoFileClip(usable_clips[ci]).resized(width=1280)
-            segments.append(clip.with_duration(min(clip_seconds, clip.duration)))
-            ci += 1
+    cursor = 0.0
+    for item in card_plan:
+        start, dur = float(item["start"]), float(item["duration"])
+        if start > cursor + 0.05:
+            segments.append(_fill_local(start - cursor))
+        segments.append(ImageClip(card_files[item["index"]]).with_duration(dur))
+        cursor = start + dur
+    if cursor < target_duration:
+        segments.append(_fill_local(target_duration - cursor))
     final_video = concatenate_videoclips(segments, method="chain").subclipped(0, target_duration)
     final_video = final_video.with_audio(audio_clip)
 
