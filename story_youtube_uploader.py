@@ -696,12 +696,14 @@ card_texts = []
 _script_path = episode.get("script_path") if isinstance(episode, dict) else None
 if _script_path and Path(_script_path).is_file():
     card_texts = card_texts_from_notes(Path(_script_path).read_text(encoding="utf-8"))
+card_style = None
 if card_texts:
+    card_style = "number"
     print(f"كروت من قايمة ملاحظات المونتاج: {len(card_texts)} كارت")
 else:
     card_texts = card_texts_from_script(story_text)
     print("مفيش قايمة كروت في الملاحظات — الكروت هتتقسم من السرد")
-card_files = build_cards(card_texts, "cards")
+card_files = build_cards(card_texts, "cards", style=card_style)
 print(f"اتعملت {len(card_files)} كارت نصي للهوية")
 
 try:
