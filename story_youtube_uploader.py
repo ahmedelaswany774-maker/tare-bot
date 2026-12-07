@@ -705,14 +705,15 @@ if card_texts:
 else:
     card_texts = card_texts_from_script(story_text)
     print("مفيش قايمة كروت في الملاحظات — الكروت هتتقسم من السرد")
-card_files = build_cards(card_texts, "cards", style=card_style)
-print(f"اتعملت {len(card_files)} كارت نصي للهوية")
-
 # الكارت بيظهر في اللحظة اللي رقمه بيتقال فيها، وبعدها ترجع الصورة.
 _script_raw = ""
 if _script_path and Path(_script_path).is_file():
     _script_raw = Path(_script_path).read_text(encoding="utf-8")
 card_plan = card_timeline(card_texts, _script_raw or story_text, target_duration)
+# الكروت اللي اتدمجت بقت كارت واحد، فبنرندر من التايم لاين نفسه.
+card_texts = [item["text"] for item in card_plan]
+card_files = build_cards(card_texts, "cards", style=card_style)
+print(f"اتعملت {len(card_files)} كارت نصي للهوية")
 
 try:
     from kaggle_client import render_video_via_kaggle
