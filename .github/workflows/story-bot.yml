@@ -308,6 +308,18 @@ jobs:
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
           DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
+      - name: Dry-run review assets (96k mp3 + 12-frame contact sheet)
+        if: ${{ inputs.dry_run == 'yes' }}
+        run: |
+          ffmpeg -y -i story.mp3 -b:a 96k story_review.mp3
+          ffmpeg -y -i story.mp4 -vf "fps=1/90,scale=480:-1,tile=4x3" -frames:v 1 story_frames.png
+          ls -l story_review.mp3 story_frames.png
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f story_review.mp3 story_frames.png
+          git commit -m "chore: dry-run review assets (96k mp3 + contact sheet)"
+          git push origin HEAD
+
       - name: Persist episode history to prevent repeats
         if: success()
         run: |
