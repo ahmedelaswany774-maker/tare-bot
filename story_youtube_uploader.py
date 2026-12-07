@@ -822,22 +822,61 @@ if not channel_handle or channel_handle.casefold() != expected_handle:
     raise RuntimeError("Safety stop: OAuth token does not belong to the expected @RowatAlwaqe channel.")
 
 # Duplicate-title guard: never upload a title that is already on the channel.
-def _norm_title(value):
-    return " ".join((value or "").split()).casefold()
+import re
+import unicodedata
 
-def existing_channel_titles(yt):
-    details = yt.channels().list(part="contentDetails", mine=True, maxResults=1).execute()
-    uploads_id = details["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    titles, page = set(), None
+LEDGER = "published_titles.txt"
+
+
+def norm_title(value: str) -> str:
+    """توحيد عربي كامل: همزات، تاء مربوطة، ياء، تشكيل، تطويل، أرقام، ترقيم."""
+    s = unicodedata.normalize("NFKC", value or "")
+    s = s.replace("\u0623", "\u0627").replace("\u0625", "\u0627").replace("\u0622", "\u0627")
+    s = s.replace("\u0649", "\u064a").replace("\u0629", "\u0647")
+    s = s.replace("\u0624", "\u0648").replace("\u0626", "\u064a")
+    s = re.sub(r"[\u064B-\u0652\u0670\u0640]", "", s)
+    s = s.translate(str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669",
+                                  "0123456789"))
+    s = re.sub(r"[^\w\u0600-\u06FF]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip().casefold()
+
+
+def ledger_titles() -> set:
+    try:
+        with open(LEDGER, encoding="utf-8") as fh:
+            return {norm_title(line) for line in fh if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
+def record_title(title: str) -> None:
+    with open(LEDGER, "a", encoding="utf-8") as fh:
+        fh.write(title.strip() + "\n")
+
+
+def channel_titles(yt) -> set:
+    """سجل دائم + قائمة الرفع كاملة. أي فشل في القائمة = استثناء (fail closed)."""
+    titles = ledger_titles()
+    uploads = (
+        yt.channels()
+        .list(part="contentDetails", mine=True)
+        .execute()["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    )
+    token = None
     while True:
-        resp = yt.playlistItems().list(part="snippet", playlistId=uploads_id, maxResults=50, pageToken=page).execute()
-        for it in resp.get("items", []):
-            titles.add(_norm_title(it.get("snippet", {}).get("title", "")))
-        page = resp.get("nextPageToken")
-        if not page:
+        page = (
+            yt.playlistItems()
+            .list(part="snippet", playlistId=uploads, maxResults=50, pageToken=token)
+            .execute()
+        )
+        titles |= {norm_title(i["snippet"]["title"]) for i in page.get("items", [])}
+        token = page.get("nextPageToken")
+        if not token:
             return titles
 
-if _norm_title(video_title[:100]) in existing_channel_titles(youtube):
+
+existing_titles = channel_titles(youtube)
+if norm_title(video_title[:100]) in existing_titles:
     print(f"::warning::Title already exists on the channel, skipping upload: {video_title[:100]}")
     episode["disabled"] = True
     episode["disabled_reason"] = "duplicate_title_on_channel"
@@ -974,6 +1013,10 @@ if verified_channel_id != channel.get("id") or verified_privacy != privacy_statu
         "episode_number": episode["episode_number"], "privacy_status": verified_privacy,
     })
     raise RuntimeError(f"YouTube upload verification mismatch (channel_matches={verified_channel_id == channel.get('id')}, privacy={verified_privacy}). Duplicate upload is blocked.")
+try:
+    record_title(video_title[:100])
+except Exception as exc:  # noqa: BLE001
+    print(f"⚠️ مش قادر أكتب سجل العناوين: {exc}")
 if scheduled_publish_at:
     episode["published"] = False
     episode["upload_status"] = "scheduled"
