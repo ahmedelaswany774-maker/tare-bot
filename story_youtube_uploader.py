@@ -21,11 +21,10 @@ from pathlib import Path
 
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 PEXELS_KEY = os.environ["PEXELS_API_KEY"]
-FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
-FISH_VOICE_ID = os.environ.get("FISH_VOICE_ID", "")
-TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
-# Narration pacing: variable rate on purpose, never one fixed speed.
-STORY_PACING = os.environ.get("STORY_PACING", "on").strip().lower() not in {"0", "off", "no", "false"}
+# Narration audio is produced OUTSIDE this workflow (Kaggle voice kernel: VoxCPM2 for
+# Iraqi, Chatterbox for Egyptian) and must be supplied as a file. There is no
+# in-workflow TTS: no Fish Audio, no stock-voice fallback.
+AUDIO_INPUT_PATH = os.environ.get("NARRATION_AUDIO", "").strip()
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
@@ -415,8 +414,7 @@ def _split_text_for_tts(text, max_chars=1500):
     return chunks
 
 
-FISH_TTS_URL = "https://api.fish.audio/v1/tts"
-FISH_MODEL = "s2.1-pro-free"
+
 
 
 # Channel loudness standard: -16 LUFS integrated, true peak at or below -1.5 dBTP.
@@ -510,129 +508,24 @@ def _make_audio_xtts():
     os.remove(list_path)
 
 
-def _fish_post(payload, attempts=3):
-    """One Fish Audio TTS call, retried on network drops. A chunked response
-    that ends prematurely is a transport error, not a bad request, so the same
-    payload is safe to send again. Falls back to the plain payload when the
-    service rejects the prosody block, so pacing can never kill a render."""
-    headers = {
-        "Authorization": f"Bearer {FISH_API_KEY}",
-        "Content-Type": "application/json",
-        "model": FISH_MODEL,
-    }
-    last_exc = None
-    for attempt in range(1, attempts + 1):
-        body = dict(payload)
-        try:
-            resp = requests.post(FISH_TTS_URL, headers=headers, json=body, timeout=300)
-            if resp.status_code >= 400 and "prosody" in body:
-                print(f"::warning::Fish رفض إعداد السرعة ({resp.status_code})؛ الجزء ده هيتولد بالسرعة الطبيعية.")
-                body = {k: v for k, v in body.items() if k != "prosody"}
-                resp = requests.post(FISH_TTS_URL, headers=headers, json=body, timeout=300)
-            resp.raise_for_status()
-            content = resp.content
-            if not content or len(content) < 2000:
-                raise requests.exceptions.ChunkedEncodingError(
-                    f"Fish رجّع {len(content)} بايت فقط"
-                )
-            return content
-        except requests.exceptions.RequestException as exc:
-            last_exc = exc
-            if attempt < attempts:
-                wait = 5 * attempt
-                print(f"::warning::Fish انقطع ({exc.__class__.__name__}: {exc})؛ "
-                      f"إعادة محاولة {attempt}/{attempts - 1} بعد {wait} ثانية.")
-                time.sleep(wait)
-                continue
-            raise
-    raise last_exc
-
-
-def _make_audio_fish():
-    """Generate story.mp3 using Fish Audio REST API (voice cloning via
-    reference_id = صوتك المستنسخ). Splits long text into chunks (API length
-    limits), synthesizes each, then concatenates them with ffmpeg. Any failure
-    stops production; a different voice must never be substituted."""
-    if not FISH_API_KEY:
-        raise RuntimeError("FISH_API_KEY غير موجود")
-    if not FISH_VOICE_ID:
-        raise RuntimeError("FISH_VOICE_ID غير موجود")
-
-    _ep = globals().get("episode") or {}
-    try:
-        _num = int(_ep.get("episode_number", 0) or 0)
-    except Exception:
-        _num = 0
-    # Pacing is the standard from episode 60 on; earlier episodes keep their
-    # approved single-rate narration.
-    _pacing = STORY_PACING and (_ep.get("pacing") == "on" or _num >= 60)
-    if not _pacing:
-        print(f"ℹ️ إيقاع ثابت لهذه الحلقة (رقم {_num}): الصوت المعتمد متغيّرش.")
-    chunks = plan_chunks(story_text) if _pacing else [
-        {"text": c, "speed": 1.0, "pause_before": 0.0, "wpm": 150}
-        for c in _split_text_for_tts(story_text)
-    ]
-    print(f"🐟 توليد الصوت عبر Fish Audio ({len(chunks)} جزء، إيقاع متغير: {_pacing})...")
-
-    chunk_files = []
-    for i, chunk in enumerate(chunks):
-        payload = {
-            "text": chunk["text"],
-            "reference_id": FISH_VOICE_ID,
-            "format": "mp3",
-        }
-        if _pacing and abs(chunk.get("speed", 1.0) - 1.0) > 0.01:
-            payload["prosody"] = {"speed": chunk["speed"]}
-        content = _fish_post(payload)
-        chunk_path = f"fish_chunk_{i:03d}.mp3"
-        with open(chunk_path, "wb") as f:
-            f.write(content)
-        chunk_files.append((chunk_path, chunk.get("pause_before", 0.0)))
-        print(f"   ✅ جزء {i + 1}/{len(chunks)} (سرعة {chunk.get('speed', 1.0)})")
-
-    pause_files = {}
-    for _, pause in chunk_files:
-        if pause and pause not in pause_files:
-            spath = f"silence_{int(pause * 1000)}.mp3"
-            subprocess.run(
-                ["ffmpeg", "-y", "-hide_banner", "-nostats", "-f", "lavfi",
-                 "-i", "anullsrc=r=44100:cl=mono", "-t", str(pause),
-                 "-c:a", "libmp3lame", "-q:a", "4", spath],
-                check=True, capture_output=True,
-            )
-            pause_files[pause] = spath
-
-    list_path = "fish_chunks.txt"
-    with open(list_path, "w", encoding="utf-8") as f:
-        for cpath, pause in chunk_files:
-            if pause:
-                f.write(f"file '{pause_files[pause]}'\n")
-            f.write(f"file '{cpath}'\n")
-    subprocess.run(
-        ["ffmpeg", "-y", "-hide_banner", "-nostats", "-f", "concat", "-safe", "0",
-         "-i", list_path, "-ar", "44100", "-ac", "1",
-         "-c:a", "libmp3lame", "-q:a", "2", "story.mp3"],
-        check=True, capture_output=True,
-    )
-    for cpath, _ in chunk_files:
-        os.remove(cpath)
-    for spath in pause_files.values():
-        os.remove(spath)
-    os.remove(list_path)
-
-    try:
-        probed = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=nw=1:nk=1", "story.mp3"],
-            capture_output=True, text=True, check=True,
+def _use_supplied_audio():
+    """Copy the pre-rendered narration file into story.mp3. No TTS runs here:
+    the voice is made in the voice kernel and handed over as a file."""
+    if not AUDIO_INPUT_PATH:
+        raise SystemExit(
+            "❌ مفيش ملف صوت: لازم NARRATION_AUDIO يشاور على ملف السرد الجاهز. "
+            "الإنتاج اتوقف — مفيش توليد صوت جوه الـworkflow."
         )
-        seconds = float(probed.stdout.strip())
-        rate = episode_wpm(story_text, seconds)
-        print(f"⏱️ الإيقاع: {rate} كلمة/دقيقة (المدى المطلوب {WPM_MIN}-{WPM_MAX})")
-        if not (WPM_MIN <= rate <= WPM_MAX):
-            print(f"::warning::معدل الكلام {rate} كلمة/دقيقة برّه المدى {WPM_MIN}-{WPM_MAX}.")
-    except Exception as exc:
-        print(f"::warning::تعذر قياس معدل الكلام: {exc}")
+    src = Path(AUDIO_INPUT_PATH)
+    if not src.is_file():
+        raise SystemExit(f"❌ ملف الصوت مش موجود: {src}")
+    print(f"🎙️ صوت جاهز من {src.name} ({src.stat().st_size / 1048576:.2f} MB) — مفيش توليد صوت هنا")
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vn", "-ar", "24000", "-ac", "1", "story.mp3"],
+        check=True,
+    )
+    if not Path("story.mp3").is_file() or Path("story.mp3").stat().st_size == 0:
+        raise SystemExit("❌ تحويل ملف الصوت لـstory.mp3 فشل")
 
 
 def _split_edge_text(text, max_chars=1800):
@@ -724,16 +617,7 @@ async def _make_audio_edge():
             os.remove("edge_audio_parts.txt")
 
 
-try:
-    if TTS_BACKEND == "xtts":
-        _make_audio_xtts()
-    elif TTS_BACKEND == "edge":
-        asyncio.run(_make_audio_edge())
-    else:
-        _make_audio_fish()
-except Exception as e:
-    print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
-    raise
+_use_supplied_audio()
 
 normalize_loudness("story.mp3")
 
