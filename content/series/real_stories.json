@@ -1892,8 +1892,8 @@
         "تخرجت الكبرى في الطب.."
       ],
       "script_path": "content/drafts/verified_real/episode-59.md",
-      "draft_status": "deferred_gemini_error_pending_continuation",
-      "draft_word_count": 0
+      "draft_status": "script_revised_pending_salah_review",
+      "draft_word_count": 1514
     },
     {
       "episode_id": "social-60-story-60",
@@ -2159,4 +2159,4 @@
     "requested_at": "2026-11-07",
     "publishing": false
   }
-    }
+}
