@@ -19,9 +19,10 @@ from pathlib import Path
 
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 PEXELS_KEY = os.environ["PEXELS_API_KEY"]
-FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
-FISH_VOICE_ID = os.environ.get("FISH_VOICE_ID", "")
-TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
+# Narration audio is produced OUTSIDE this workflow (Kaggle voice kernel: VoxCPM2 for
+# Iraqi, Chatterbox for Egyptian) and must be supplied as a file. There is no
+# in-workflow TTS: no Fish Audio, no stock-voice fallback.
+AUDIO_INPUT_PATH = os.environ.get("NARRATION_AUDIO", "").strip()
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
@@ -405,8 +406,7 @@ def _split_text_for_tts(text, max_chars=1500):
     return chunks
 
 
-FISH_TTS_URL = "https://api.fish.audio/v1/tts"
-FISH_MODEL = "s2.1-pro-free"
+
 
 
 # Channel loudness standard: -16 LUFS integrated, true peak at or below -1.5 dBTP.
@@ -500,57 +500,24 @@ def _make_audio_xtts():
     os.remove(list_path)
 
 
-def _make_audio_fish():
-    """Generate story.mp3 using Fish Audio REST API (voice cloning via
-    reference_id = صوتك المستنسخ). Splits long text into chunks (API length
-    limits), synthesizes each, then concatenates them with ffmpeg. Any failure
-    stops production; a different voice must never be substituted."""
-    if not FISH_API_KEY:
-        raise RuntimeError("FISH_API_KEY غير موجود")
-    if not FISH_VOICE_ID:
-        raise RuntimeError("FISH_VOICE_ID غير موجود")
-
-    headers = {
-        "Authorization": f"Bearer {FISH_API_KEY}",
-        "Content-Type": "application/json",
-        "model": FISH_MODEL,
-    }
-
-    chunks = _split_text_for_tts(story_text)
-    print(f"🐟 توليد الصوت عبر Fish Audio ({len(chunks)} جزء)...")
-
-    chunk_files = []
-    for i, chunk in enumerate(chunks):
-        payload = {
-            "text": chunk,
-            "reference_id": FISH_VOICE_ID,
-            "format": "mp3",
-        }
-        resp = requests.post(FISH_TTS_URL, headers=headers, json=payload, timeout=120)
-        resp.raise_for_status()
-
-        chunk_path = f"fish_chunk_{i:03d}.mp3"
-        with open(chunk_path, "wb") as f:
-            f.write(resp.content)
-        chunk_files.append(chunk_path)
-        print(f"   ✅ جزء {i + 1}/{len(chunks)}")
-
-    if len(chunk_files) == 1:
-        os.replace(chunk_files[0], "story.mp3")
-        return
-
-    list_path = "fish_chunks.txt"
-    with open(list_path, "w", encoding="utf-8") as f:
-        for cf in chunk_files:
-            f.write(f"file '{cf}'\n")
+def _use_supplied_audio():
+    """Copy the pre-rendered narration file into story.mp3. No TTS runs here:
+    the voice is made in the voice kernel and handed over as a file."""
+    if not AUDIO_INPUT_PATH:
+        raise SystemExit(
+            "❌ مفيش ملف صوت: لازم NARRATION_AUDIO يشاور على ملف السرد الجاهز. "
+            "الإنتاج اتوقف — مفيش توليد صوت جوه الـworkflow."
+        )
+    src = Path(AUDIO_INPUT_PATH)
+    if not src.is_file():
+        raise SystemExit(f"❌ ملف الصوت مش موجود: {src}")
+    print(f"🎙️ صوت جاهز من {src.name} ({src.stat().st_size / 1048576:.2f} MB) — مفيش توليد صوت هنا")
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
-         "-c", "copy", "story.mp3"],
-        check=True, capture_output=True,
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vn", "-ar", "24000", "-ac", "1", "story.mp3"],
+        check=True,
     )
-    for cf in chunk_files:
-        os.remove(cf)
-    os.remove(list_path)
+    if not Path("story.mp3").is_file() or Path("story.mp3").stat().st_size == 0:
+        raise SystemExit("❌ تحويل ملف الصوت لـstory.mp3 فشل")
 
 
 def _split_edge_text(text, max_chars=1800):
@@ -642,16 +609,7 @@ async def _make_audio_edge():
             os.remove("edge_audio_parts.txt")
 
 
-try:
-    if TTS_BACKEND == "xtts":
-        _make_audio_xtts()
-    elif TTS_BACKEND == "edge":
-        asyncio.run(_make_audio_edge())
-    else:
-        _make_audio_fish()
-except Exception as e:
-    print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
-    raise
+_use_supplied_audio()
 
 normalize_loudness("story.mp3")
 
