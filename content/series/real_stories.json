@@ -1706,7 +1706,9 @@
       ],
       "script_path": "content/drafts/verified_real/episode-58.md",
       "draft_status": "deferred_gemini_error_pending_continuation",
-      "draft_word_count": 2442
+      "draft_word_count": 2442,
+      "upload_status": "uploading",
+      "upload_started_at": "2026-12-07T02:35:30+00:00"
     },
     {
       "episode_id": "social-59-story-59",
