@@ -709,7 +709,15 @@ else:
 _script_raw = ""
 if _script_path and Path(_script_path).is_file():
     _script_raw = Path(_script_path).read_text(encoding="utf-8")
-card_plan = card_timeline(card_texts, _script_raw or story_text, target_duration)
+_word_times = None
+_words_path = Path("narration_words.json")
+if _words_path.is_file():
+    try:
+        _word_times = json.loads(_words_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ توقيت الكلمات مش مقروء: {exc}")
+card_plan = card_timeline(card_texts, _script_raw or story_text, target_duration,
+                          word_times=_word_times)
 # الكروت اللي اتدمجت بقت كارت واحد، فبنرندر من التايم لاين نفسه.
 card_texts = [item["text"] for item in card_plan]
 card_files = build_cards(card_texts, "cards", style=card_style)
