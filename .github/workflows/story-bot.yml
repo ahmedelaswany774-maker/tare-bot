@@ -3,12 +3,11 @@ name: Story Bot - Episode Video Production and YouTube Publishing
 # Manual production trigger: this commit intentionally starts the next eligible saved real-story episode.
 # Restored to the last proven production path: use saved, reviewed scripts; no Gemini API calls.
 # Four daily production slots (Egypt winter time: 10:13, 13:13, 16:13, 19:13; offset from the hour to reduce schedule congestion).
-# One approved, sourced episode per run; Fish Audio voice; public YouTube upload.
+# One approved, sourced episode per run; narration is supplied as a pre-rendered file
+# (voice kernel output). No in-workflow TTS. Public YouTube upload.
 # A missing approval or incomplete script is a safe skip.
 
 on:
-  schedule:
-    - cron: '13 8,11,14,17 * * *'
   push:
     branches: [main]
     paths:
@@ -28,17 +27,14 @@ on:
         required: true
         default: "next"
         type: string
-      tts_backend:
-        description: "محرك الصوت"
+      narration_audio:
+        description: "مسار ملف السرد الجاهز داخل الريبو (مثال: content/audio/ep66.mp3)"
         required: true
-        default: fish
-        type: choice
-        options:
-          - fish
+        type: string
       dry_run:
         description: "تشغيل بدون رفع (بناء الماستر فقط)"
         required: true
-        default: "no"
+        default: "yes"
         type: choice
         options:
           - "no"
@@ -178,16 +174,15 @@ jobs:
               raise SystemExit("OAuth JSON is missing: " + ", ".join(missing) + ". Secret content was not printed.")
           print("OAuth JSON structure: PASS (secret values hidden)")
           PY
-      - name: Validate Fish Audio and Pexels credentials before installing packages
+      - name: Validate narration audio is supplied
         if: steps.preflight.outputs.ready == 'true'
         env:
-          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
-          FISH_VOICE_ID: ${{ secrets.FISH_VOICE_ID }}
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          NARRATION_AUDIO: ${{ inputs.narration_audio }}
         run: |
           set -euo pipefail
-          test -n "$FISH_API_KEY" || { echo "::error::FISH_API_KEY is missing; no production packages or paid API calls were started."; exit 1; }
-          test -n "$FISH_VOICE_ID" || { echo "::error::FISH_VOICE_ID is missing; no production packages or paid API calls were started."; exit 1; }
+          test -n "$NARRATION_AUDIO" || { echo "::error::Narration audio is required (input narration_audio). There is no in-workflow TTS."; exit 1; }
+          test -f "$NARRATION_AUDIO" || { echo "::error::Narration file not found: $NARRATION_AUDIO"; exit 1; }
           test -n "$PEXELS_API_KEY" || { echo "::error::PEXELS_API_KEY is missing; no production packages or paid API calls were started."; exit 1; }
       - name: Install cached production dependencies
         if: steps.preflight.outputs.ready == 'true'
@@ -307,8 +302,7 @@ jobs:
         id: build_draft
         env:
           PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
-          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
-          FISH_VOICE_ID: ${{ secrets.FISH_VOICE_ID }}
+          NARRATION_AUDIO: ${{ inputs.narration_audio }}
           YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
           YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
@@ -318,9 +312,6 @@ jobs:
           GROWTH_POLICY_PATH: content/strategy/growth_policy.json
           EPISODE_NUMBER: ${{ inputs.episode_number || 'next' }}
           EPISODE_MODE: verified_real_story
-          TTS_BACKEND: fish
-          VOICE_REFERENCE_PATH: voice_reference.wav
-          XTTS_LANGUAGE: ar
           PUBLISH_DELAY_MINUTES: '0'
           PUBLISH_SLOT: ${{ inputs.publish_slot }}
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
