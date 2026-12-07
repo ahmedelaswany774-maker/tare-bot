@@ -118,6 +118,8 @@ def _sanitize(text: str) -> str:
     for latin, arabic in _LATIN_WORDS.items():
         text = re.sub(latin, arabic, text, flags=re.IGNORECASE)
     out = "".join(_UNSAFE_GLYPHS.get(ch, ch) for ch in text)
+    # the editor's rule: every figure on screen is written in latin digits.
+    out = out.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
@@ -407,13 +409,308 @@ def card_texts_from_script(story_text: str, max_chars: int = 95) -> list[str]:
     return cards
 
 
+# --- number cards -----------------------------------------------------------
+# Design taken from the approved reference: a flat #04080D frame with hard
+# edges, a short gold rule above the number, the number filling the width and
+# a warm grey label under it. No plate, no blur, no gradient.
+BG_COLOR = (4, 8, 13)            # #04080D
+GOLD = (201, 162, 39)
+NUMBER_COLOR = (250, 246, 235)
+LABEL_COLOR = (176, 168, 155)
+# Sizes are in 1080p pixels, not the legacy 1280 frame: the reference was
+# measured at 1080p and the editor's gap was given in those pixels.
+DASH_W, DASH_H = 150, 7
+DASH_GAP = 120                   # bottom of the rule -> top of the number
+LABEL_GAP = 60                   # bottom of the number -> top of the label
+NUMBER_CAP = int(H * 0.30)       # drawn height the figure aims for
+NUMBER_MAX_W = int(W * 0.86)
+LABEL_CAP = int(NUMBER_CAP * 0.32)
+
+
+def _font_px(px: int):
+    return ImageFont.truetype(FONT_PATH, max(8, int(px))) if FONT_PATH else ImageFont.load_default()
+
+
+FONT_REGULAR_URL = ("https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/"
+                    "NotoKufiArabic/NotoKufiArabic-Regular.ttf")
+FONT_REGULAR_CACHE = Path("fonts/NotoKufiArabic-Regular.ttf")
+
+
+def _font_regular_path() -> str:
+    """A lighter face for the label, so the weight step between the figure and
+    its label is as clear as it is in the reference."""
+    for pattern in ("NotoKufiArabic-Regular.ttf", "NotoSansArabic-Regular.ttf",
+                    "*Arabic*Regular.ttf"):
+        hits = sorted(glob.glob(f"/usr/share/fonts/**/{pattern}", recursive=True))
+        if hits:
+            return hits[0]
+    if FONT_REGULAR_CACHE.exists() and FONT_REGULAR_CACHE.stat().st_size > 50_000:
+        return str(FONT_REGULAR_CACHE)
+    try:
+        FONT_REGULAR_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(FONT_REGULAR_URL, FONT_REGULAR_CACHE)
+        if FONT_REGULAR_CACHE.stat().st_size > 50_000:
+            return str(FONT_REGULAR_CACHE)
+    except Exception as exc:
+        print(f"تعذر تنزيل خط التسمية: {exc}")
+    return FONT_PATH
+
+
+FONT_LABEL = _font_regular_path()
+
+
+def _font_label_px(px: int):
+    path = FONT_LABEL or FONT_PATH
+    return ImageFont.truetype(path, max(8, int(px))) if path else ImageFont.load_default()
+
+
+def _drawn_box(font, text: str):
+    try:
+        return _MEASURE_DRAW.textbbox((0, 0), _shape(text), font=font, anchor="lt",
+                                      direction="rtl", language="ar")
+    except Exception:
+        return _MEASURE_DRAW.textbbox((0, 0), _shape(text), font=font, anchor="lt")
+
+
+def _fit_cap(text: str, cap: int, max_w: int, make=_font_px, sizes=None):
+    """Largest size whose drawn box is no taller than `cap` and no wider than
+    `max_w`. Height first, so the figure keeps the reference's weight."""
+    sizes = sizes or range(int(cap * 2.2), 40, -6)
+    for px in sizes:
+        font = make(px)
+        box = _drawn_box(font, text)
+        h, w = box[3] - box[1], box[2] - box[0]
+        if h <= cap and w <= max_w:
+            return font, h, w
+    font = make(sizes[-1])
+    box = _drawn_box(font, text)
+    return font, box[3] - box[1], box[2] - box[0]
+
+
+def _flat_background() -> Image.Image:
+    """One flat colour, edge to edge, exactly as the reference: no plate, no
+    blur, no gradient."""
+    return Image.new("RGB", (W, H), BG_COLOR)
+
+
+SEG_GAP = int(W * 0.012)
+_SEG_SPLIT = re.compile(r"\s+إلى\s+")
+
+
+def _bbox_anchor(font, text: str, anchor_name: str):
+    try:
+        return _MEASURE_DRAW.textbbox((0, 0), _shape(text), font=font,
+                                      anchor=anchor_name, direction="rtl",
+                                      language="ar")
+    except Exception:
+        return _MEASURE_DRAW.textbbox((0, 0), _shape(text), font=font,
+                                      anchor=anchor_name)
+
+
+def _head_segments(number: str):
+    """A figure that carries a word inside it («5 إلى 6») is drawn as pieces:
+    the word sits smaller between the two figures on their shared baseline.
+    One font size for the whole string draws the word much taller than the
+    digits, which reads as a broken card."""
+    parts = [p for p in _SEG_SPLIT.split(number) if p.strip()]
+    if len(parts) < 2:
+        return None
+    segs = []
+    for i, part in enumerate(parts):
+        if i:
+            segs.append(("إلى", 0.42))
+        segs.append((part, 1.0))
+    return segs
+
+
+def _fit_segments(segs, cap: int, max_w: int):
+    sizes = range(int(cap * 2.2), 40, -6)
+    for px in sizes:
+        fonts = [_font_px(int(px * ratio)) for _, ratio in segs]
+        boxes = [_bbox_anchor(f, t, "rs") for f, (t, _) in zip(fonts, segs)]
+        widths = [-b[0] for b in boxes]
+        total = sum(widths) + SEG_GAP * (len(segs) - 1)
+        tops = [-b[1] for b in boxes]
+        height = max(tops) + max(b[3] for b in boxes)
+        if total <= max_w and height <= cap:
+            return fonts, boxes, widths, tops, height
+    px = sizes[-1]
+    fonts = [_font_px(int(px * ratio)) for _, ratio in segs]
+    boxes = [_bbox_anchor(f, t, "rs") for f, (t, _) in zip(fonts, segs)]
+    widths = [-b[0] for b in boxes]
+    tops = [-b[1] for b in boxes]
+    return fonts, boxes, widths, tops, max(tops) + max(b[3] for b in boxes)
+
+
+def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0,
+                     label_override: str | None = None) -> str:
+    """A number card: short gold rule, the figure, and the label under it."""
+    number, label = split_number_label(text)
+    if label_override is not None:
+        label = _sanitize(label_override)
+    im = _flat_background()
+    draw = ImageDraw.Draw(im)
+
+    segs = _head_segments(number) if number else None
+    seg_fonts = seg_boxes = seg_widths = seg_tops = None
+    if number and segs:
+        seg_fonts, seg_boxes, seg_widths, seg_tops, head_h = _fit_segments(
+            segs, NUMBER_CAP, NUMBER_MAX_W)
+        head_font, head_w, head_lines = None, sum(seg_widths), [number]
+    elif number:
+        head_font, head_h, head_w = _fit_cap(number, NUMBER_CAP, NUMBER_MAX_W)
+        head_lines = [number]
+    else:
+        # a line of words is set smaller than a figure: it has to read as a
+        # caption on the frame, not as a poster.
+        head_font, head_h, head_w = _fit_cap(label, int(H * 0.20), int(W * 0.82),
+                                             sizes=range(int(H * 0.30), 40, -6))
+        head_lines, label = [label], ""
+
+    label_font = label_h = label_w = None
+    if label:
+        label_font, label_h, label_w = _fit_cap(label, LABEL_CAP, int(W * 0.74),
+                                                make=_font_label_px)
+
+    block_h = (DASH_H + DASH_GAP + head_h
+               + ((LABEL_GAP + label_h) if label else 0))
+    top = (H - block_h) // 2
+    cx = W // 2
+
+    rule_y = top + DASH_H // 2
+    draw.rectangle([cx - DASH_W // 2, rule_y - DASH_H // 2,
+                    cx + DASH_W // 2 - 1, rule_y + DASH_H // 2 - 1], fill=GOLD)
+
+    y = top + DASH_H + DASH_GAP
+    if seg_fonts:
+        baseline = y + max(seg_tops)
+        right = cx + head_w // 2
+        for font, box, width, text in zip(seg_fonts, seg_boxes, seg_widths,
+                                          [t for t, _ in segs]):
+            _draw_text(draw, (right, baseline), text, font, NUMBER_COLOR,
+                       anchor="rs")
+            right -= width + SEG_GAP
+    else:
+        _draw_text(draw, (cx, y + head_h // 2), head_lines[0], head_font, NUMBER_COLOR)
+
+    if label:
+        ly = y + head_h + LABEL_GAP
+        _draw_text(draw, (cx, ly + label_h // 2), label, label_font, LABEL_COLOR)
+
+    wm_font = _font_at(30)
+    _draw_text(draw, (W - int(52 * SCALE), H - int(46 * SCALE)),
+               WATERMARK, wm_font, (255, 255, 255, 55), anchor="rd")
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    im.save(out_path, "PNG")
+    return out_path
+
+
+# --- labels -----------------------------------------------------------------
+# Every card carries a label. When the editor's card line has none, the label
+# is lifted from the narration sentence that carries that number; a number
+# with no sentence and no label is dropped rather than shown bare.
+_UNITS = ["", "واحد", "اثنين", "ثلاثة", "أربعة", "خمسة", "ستة", "سبعة", "ثمانية", "تسعة"]
+_UNITS_CONSTRUCT = ["", "واحد", "اثنين", "ثلاث", "أربع", "خمس", "ست", "سبع", "ثمان",
+                    "تسع"]
+_TEENS = ["عشرة", "أحد عشر", "اثنا عشر", "ثلاثة عشر", "أربعة عشر", "خمسة عشر",
+          "ستة عشر", "سبعة عشر", "ثمانية عشر", "تسعة عشر"]
+_TENS = ["", "عشرة", "عشرين", "ثلاثين", "أربعين", "خمسين", "ستين", "سبعين", "ثمانين",
+         "تسعين"]
+_HUNDREDS = ["", "مئة", "مئتين", "ثلاثمئة", "أربعمئة", "خمسمئة", "ستمئة", "سبعمئة",
+             "ثمانمئة", "تسعمئة"]
+_STOPWORDS = {"في", "من", "على", "إلى", "عن", "مع", "عام", "عامًا", "عاما", "سنة",
+              "سنوات", "لتكون", "ليصبح", "أصبح", "أصبحت", "وكان", "كان", "كانت", "حتى",
+              "بعد", "قبل", "هو", "هي", "أن", "إن", "وقد", "ثم", "كل", "هذا", "هذه",
+              "ذلك", "تلك", "التي", "الذي", "التى", "بعدها", "و", "ظل", "ظلت", "يقارب",
+              "تقريبًا", "تقريبا", "نحو", "اللحظة", "يوم", "يومها", "وقتها", "وقت"}
+
+
+def _ar_words_below_1000(n: int) -> str:
+    parts = []
+    h, rest = divmod(n, 100)
+    if h:
+        parts.append(_HUNDREDS[h])
+    if rest:
+        if rest < 10:
+            parts.append(_UNITS_CONSTRUCT[rest])
+        elif rest == 10:
+            parts.append("عشرة")
+        elif rest < 20:
+            parts.append(_TEENS[rest - 10])
+        else:
+            t, u = divmod(rest, 10)
+            parts.append(f"{_UNITS[u]} و{_TENS[t]}" if u else _TENS[t])
+    return " و".join(parts)
+
+
+def _ar_number_variants(number: str) -> list[str]:
+    """The ways a number in a card line can appear spelled out in the script."""
+    digits = number.replace(",", "").replace("،", "").strip()
+    if not digits.isdigit() or int(digits) > 9999:
+        return []
+    n = int(digits)
+    forms = set()
+    if n < 1000:
+        forms.add(_ar_words_below_1000(n))
+    else:
+        th, rest = divmod(n, 1000)
+        head = {1: "ألف", 2: "ألفين", 3: "ثلاثة آلاف", 4: "أربعة آلاف",
+                5: "خمسة آلاف", 6: "ستة آلاف", 7: "سبعة آلاف", 8: "ثمانية آلاف",
+                9: "تسعة آلاف"}.get(th, "")
+        forms.add(f"{head} و{_ar_words_below_1000(rest)}" if rest else head)
+        if th == 1:
+            forms.add(f"ألف و{_ar_words_below_1000(rest)}" if rest else "ألف")
+    forms.discard("")
+    return sorted(forms, key=len, reverse=True)
+
+
+def _narration_only(script_text: str) -> str:
+    body = script_text
+    if "# النص الكامل" in body:
+        body = body.split("# النص الكامل", 1)[1]
+    if "# ملاحظات المونتاج" in body:
+        body = body.split("# ملاحظات المونتاج", 1)[0]
+    return body
+
+
+def _label_from_script(number: str, script_text: str, words: int = 3) -> str:
+    """Take the few words that follow the number in the narration."""
+    body = _narration_only(script_text)
+    needles = [number] + _ar_number_variants(number)
+    needles += [n.translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")) for n in needles]
+    for needle in needles:
+        if not needle:
+            continue
+        match = re.search(rf"(?<![\w٠-٩0-9]){re.escape(needle)}(?![\w٠-٩0-9])", body)
+        if not match:
+            continue
+        tail = body[match.end():]
+        # a full stop right after the figure is the end of its own clause, not
+        # the end of the information: skip it and read the next clause.
+        tail = re.sub(r"^[^\w\u0621-\u064A]+", " ", tail)
+        tail = re.split(r"[.،؛؟!\n]", tail, 1)[0]
+        picked = []
+        for word in tail.split():
+            word = word.strip("«»()[]\"'")
+            if not word:
+                continue
+            if not picked and word in _STOPWORDS:
+                continue
+            picked.append(word)
+            if len(picked) == words:
+                break
+        if len(picked) >= 2:
+            return " ".join(picked)
+    return ""
+
+
 def card_texts_from_notes(script_text: str) -> list[str]:
     """Read the editor's card list from `# ملاحظات المونتاج`.
 
-    The list lives on the first notes line that mentions «كروت» and carries
-    «…» items. The items are returned in the order they were written, so the
-    number stays the star of the card instead of a split narration sentence.
-    Returns an empty list when the script carries no card list.
+    Each «…» item is a card. An item may carry its own label after `|`; when it
+    does not, the label is lifted from the narration sentence that carries the
+    number, and an item that yields no label at all is dropped instead of being
+    drawn as a bare figure.
     """
     if "# ملاحظات المونتاج" not in script_text:
         return []
@@ -421,10 +718,27 @@ def card_texts_from_notes(script_text: str) -> list[str]:
     for line in notes.splitlines():
         if "كروت" not in line:
             continue
-        items = [item.strip() for item in re.findall(r"«([^»]{1,80})»", line)]
-        items = [item for item in items if item]
-        if len(items) >= 2:
-            return items
+        raw = [item.strip() for item in re.findall(r"«([^»]{1,80})»", line)]
+        raw = [item for item in raw if item]
+        if len(raw) < 2:
+            continue
+        cards = []
+        for item in raw:
+            if "|" in item:
+                head, label = (part.strip() for part in item.split("|", 1))
+                cards.append(f"{head} | {label}" if label else head)
+                continue
+            number, label = split_number_label(item)
+            if label or not number:
+                cards.append(item)
+                continue
+            found = _label_from_script(number, script_text)
+            if found:
+                print(f"تسمية من السرد لكارت {number}: {found}")
+                cards.append(f"{number} | {found}")
+            else:
+                print(f"كارت من غير تسمية وملقاش جملة في السرد — اتشال: {item}")
+        return cards
     return []
 
 
@@ -436,83 +750,24 @@ def split_number_label(text: str) -> tuple[str, str]:
     """Split a card item into the number that leads it and the label after it.
 
     «٩٠ قرشًا» -> ("90", "قرشًا") · «٥–٦ سنوات» -> ("5–6", "سنوات") ·
+    «٢٠٢٣ | الأم المثالية الأولى» -> ("2023", "الأم المثالية الأولى") ·
     «الصف الثاني الابتدائي» -> ("", "الصف الثاني الابتدائي").
     """
+    explicit = ""
+    if "|" in text:
+        text, explicit = (part.strip() for part in text.split("|", 1))
     clean = _sanitize(text)
     match = _LEAD_NUMBER.match(clean)
     if not match:
-        return "", clean
+        return "", explicit or clean
     number = match.group(1).strip(" ،")
-    label = match.group(2).strip(" ،")
+    label = explicit or match.group(2).strip(" ،")
     number = number.translate(_AR_DIGITS)
     # _sanitize drops the en dash; a range like «5–6» must not read «5 6».
     number = re.sub(r"^(\d+)\s+(\d+)$", r"\1 إلى \2", number)
     return number, label
 
 
-def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0) -> str:
-    """The number is the star: a big latin-digit figure, a thin gold rule above
-    it and the label underneath, on a soft dark plate so the footage shows
-    through."""
-    number, label = split_number_label(text)
-    im = _background(seed=index * 7919 + 13, phase=phase)
-    accent = _mood(phase)[2]
-
-    if number:
-        head_font, head_lines, head_h = _fit(number, range(210, 60, -10),
-                                             max_w=int(W * 0.80), max_h=int(H * 0.42),
-                                             max_lines=2)
-    else:
-        head_font, head_lines, head_h = _fit(label, range(92, 30, -4),
-                                             max_w=int(W * 0.70), max_h=int(H * 0.34),
-                                             max_lines=3)
-        label = ""
-    tail_font, tail_lines, tail_h = _fit(label, range(84, 30, -4),
-                                         max_w=int(W * 0.74), max_h=int(H * 0.20),
-                                         max_lines=2) if label else (None, [], 0)
-
-    rule_gap = int(H * 0.045)
-    block_h = len(head_lines) * head_h + (rule_gap + len(tail_lines) * tail_h if tail_lines else 0)
-    top = TOP_PAD + max((MAX_H - block_h) // 2, 0)
-
-    plate_pad_x, plate_pad_y = int(W * 0.07), int(H * 0.06)
-    widest = max([_measure(head_font, line) for line in head_lines] +
-                 ([_measure(tail_font, line) for line in tail_lines] if tail_lines else [0]))
-    cx, cy = W // 2, top + block_h // 2
-    half_w = int(widest / 2) + plate_pad_x
-    half_h = block_h // 2 + plate_pad_y
-    plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ImageDraw.Draw(plate).rounded_rectangle(
-        [cx - half_w, cy - half_h, cx + half_w, cy + half_h],
-        radius=int(H * 0.035), fill=(6, 9, 16, 130))
-    plate = plate.filter(ImageFilter.GaussianBlur(int(H * 0.014)))
-    im = Image.alpha_composite(im.convert("RGBA"), plate).convert("RGB")
-    draw = ImageDraw.Draw(im)
-
-    y = top + head_h // 2
-    for line in head_lines:
-        _draw_text(draw, (cx, y), line, head_font, (255, 255, 255),
-                   stroke_width=max(2, int(3 * SCALE)), stroke_fill=(0, 0, 0))
-        y += head_h
-    if tail_lines:
-        rule_y = top + len(head_lines) * head_h + int(rule_gap * 0.35)
-        rule_w = max(int(_measure(head_font, head_lines[-1]) * 0.42), int(W * 0.10))
-        draw.line([(cx - rule_w // 2, rule_y), (cx + rule_w // 2, rule_y)],
-                  fill=accent, width=max(3, int(5 * SCALE)))
-        y = rule_y + int(rule_gap * 0.65) + tail_h // 2
-        for line in tail_lines:
-            _draw_text(draw, (cx, y), line, tail_font, accent)
-            y += tail_h
-
-    wm_font = _font_at(34)
-    wm_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    _draw_text(ImageDraw.Draw(wm_layer), (W - int(52 * SCALE), H - int(46 * SCALE)),
-               WATERMARK, wm_font, (255, 255, 255, 235), anchor="rd",
-               stroke_width=2, stroke_fill=(0, 0, 0, 170))
-    im = Image.alpha_composite(im.convert("RGBA"), wm_layer).convert("RGB")
-    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    im.save(out_path, "PNG")
-    return out_path
 
 
 def build_cards(texts: list[str], out_dir: str = "cards", style: str | None = None) -> list[str]:
