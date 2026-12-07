@@ -89,19 +89,60 @@ if not creds.valid: creds.refresh(Request())
 yt=build('youtube','v3',credentials=creds)
 ch=yt.channels().list(part='id,snippet',mine=True).execute()['items'][0]
 print('uploading to channel:',ch['snippet']['title'],ch['id'])
-# exact-title dedup: public RSS feed (15 newest) + uploads playlist when the token allows it
-norm=lambda s:re.sub(r'\s+',' ',s).strip()
-feed=urllib.request.urlopen('https://www.youtube.com/feeds/videos.xml?channel_id='+ch['id']).read().decode()
-titles=set(norm(x) for x in re.findall(r'<media:title>(.*?)</media:title>',feed))
-try:
-    pl=yt.channels().list(part='contentDetails',mine=True).execute()['items'][0]['contentDetails']['relatedPlaylists']['uploads']
-    tok=None
+import re
+import unicodedata
+
+LEDGER = "published_titles.txt"
+
+
+def norm_title(value: str) -> str:
+    """توحيد عربي كامل: همزات، تاء مربوطة، ياء، تشكيل، تطويل، أرقام، ترقيم."""
+    s = unicodedata.normalize("NFKC", value or "")
+    s = s.replace("\u0623", "\u0627").replace("\u0625", "\u0627").replace("\u0622", "\u0627")
+    s = s.replace("\u0649", "\u064a").replace("\u0629", "\u0647")
+    s = s.replace("\u0624", "\u0648").replace("\u0626", "\u064a")
+    s = re.sub(r"[\u064B-\u0652\u0670\u0640]", "", s)
+    s = s.translate(str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669",
+                                  "0123456789"))
+    s = re.sub(r"[^\w\u0600-\u06FF]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip().casefold()
+
+
+def ledger_titles() -> set:
+    try:
+        with open(LEDGER, encoding="utf-8") as fh:
+            return {norm_title(line) for line in fh if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
+def record_title(title: str) -> None:
+    with open(LEDGER, "a", encoding="utf-8") as fh:
+        fh.write(title.strip() + "\n")
+
+
+def channel_titles(yt) -> set:
+    """سجل دائم + قائمة الرفع كاملة. أي فشل في القائمة = استثناء (fail closed)."""
+    titles = ledger_titles()
+    uploads = (
+        yt.channels()
+        .list(part="contentDetails", mine=True)
+        .execute()["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    )
+    token = None
     while True:
-        r=yt.playlistItems().list(part='snippet',playlistId=pl,maxResults=50,pageToken=tok).execute()
-        titles|=set(norm(i['snippet']['title']) for i in r['items']);tok=r.get('nextPageToken')
-        if not tok: break
-except Exception as e: print('playlist dedup unavailable:',str(e)[:120])
-if norm(cfg['title']) in titles: raise SystemExit('DUPLICATE TITLE on channel, not uploading')
+        page = (
+            yt.playlistItems()
+            .list(part="snippet", playlistId=uploads, maxResults=50, pageToken=token)
+            .execute()
+        )
+        titles |= {norm_title(i["snippet"]["title"]) for i in page.get("items", [])}
+        token = page.get("nextPageToken")
+        if not token:
+            return titles
+
+existing = channel_titles(yt)  # بيرمي استثناء لو القائمة مش مقروءة: مفيش رفع بالشك
+if norm_title(cfg['title']) in existing: raise SystemExit('DUPLICATE TITLE on channel, not uploading')
 body={'snippet':{'title':cfg['title'],'description':cfg['description'],'tags':cfg['tags'],'categoryId':'24','defaultLanguage':'ar','defaultAudioLanguage':'ar'},
  'status':{'privacyStatus':os.getenv('PRIVACY','public'),'selfDeclaredMadeForKids':False,'containsSyntheticMedia':True}}
 req=yt.videos().insert(part='snippet,status',body=body,media_body=MediaFileUpload(final,chunksize=32*1024*1024,resumable=True))
@@ -110,5 +151,7 @@ while resp is None:
     st,resp=req.next_chunk()
     if st: print('upload',int(st.progress()*100),'%')
 vid=resp['id'];print('VIDEO_ID',vid,'https://www.youtube.com/watch?v='+vid)
+try: record_title(cfg['title'])
+except Exception as e: print('title ledger not written:',str(e)[:120])
 try: yt.thumbnails().set(videoId=vid,media_body=MediaFileUpload(f'{W}/thumb.jpg')).execute();print('thumbnail set')
 except Exception as e: print('thumbnail failed:',str(e)[:200])
