@@ -37,7 +37,7 @@ def _run(cmd, cwd=None, timeout=120):
 
 
 def render_video_via_kaggle(audio_path, clip_files, target_duration, output_path,
-                             timeout_seconds=DEFAULT_TIMEOUT_SECONDS):
+                             card_files=None, timeout_seconds=DEFAULT_TIMEOUT_SECONDS):
     """Returns True and writes the rendered video to output_path on success.
     Returns False (never raises) if Kaggle isn't configured or anything
     fails, so the caller can fall back to local rendering."""
@@ -60,13 +60,15 @@ def render_video_via_kaggle(audio_path, clip_files, target_duration, output_path
         shutil.copy(audio_path, os.path.join(tmp, "story.mp3"))
         for i, clip in enumerate(clip_files):
             shutil.copy(clip, os.path.join(tmp, f"clip_{i:03d}.mp4"))
+        for i, card in enumerate(card_files or []):
+            shutil.copy(card, os.path.join(tmp, f"card_{i:03d}.png"))
         with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump({"target_duration": target_duration}, f)
 
         total_size_mb = sum(
             os.path.getsize(os.path.join(tmp, f)) for f in os.listdir(tmp)
         ) / (1024 * 1024)
-        print(f"🚀 بعت {len(clip_files)} كليب + الصوت ({total_size_mb:.1f} MB) لـ Kaggle...")
+        print(f"🚀 بعت {len(clip_files)} كليب + {len(card_files or [])} كارت + الصوت ({total_size_mb:.1f} MB) لـ Kaggle...")
 
         # 2) Push the kernel
         code, out, err = _run(["kaggle", "kernels", "push", "-p", tmp], timeout=300)
