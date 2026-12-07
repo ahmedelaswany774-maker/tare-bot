@@ -3,3 +3,4 @@ moviepy
 edge-tts
 requests
 kaggle
+faster-whisper
