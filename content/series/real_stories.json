@@ -1784,6 +1784,7 @@
       "opening_hook": "قصة صفاء علي من بني سويف: وفاة زوجها وتركه ثلاث بنات، وحصولها على دبلومة تربوية والعمل مدرسة بالحصة ثم تثبيتها، ومواصلة تعليم بناتها.",
       "topic": "قصة صفاء علي من بني سويف: وفاة زوجها وتركه ثلاث بنات، وحصولها على دبلومة تربوية والعمل مدرسة بالحصة ثم تثبيتها، ومواصلة تعليم بناتها.",
       "target_words": 3200,
+      "min_words": 1100,
       "visual_keywords": [
         "Egyptian family home documentary",
         "Egyptian neighborhood street",
@@ -1857,6 +1858,7 @@
       "opening_hook": "قصة أم إبراهيم: تولت إدارة محل زوجها بعد وفاته، وواصلت العمل لتربية خمسة أبناء.",
       "topic": "قصة أم إبراهيم: تولت إدارة محل زوجها بعد وفاته، وواصلت العمل لتربية خمسة أبناء. انسب التفاصيل للتقرير.",
       "target_words": 3200,
+      "min_words": 1100,
       "visual_keywords": [
         "Egyptian family home documentary",
         "Egyptian neighborhood street",
@@ -1869,6 +1871,11 @@
           "title": "أم إبراهيم.. تمسكت بمحل زوجها وربّت أبناءها",
           "publisher": "فيتو",
           "url": "https://www.vetogate.com/4554602"
+        },
+        {
+          "title": "بمناسبة يوم المرأة.. الإحصاء: 3.3 مليون أسرة في مصر ترأسها نساء",
+          "publisher": "مصراوي",
+          "url": "https://www.masrawy.com/news/news_economy/details/2018/3/7/1277765/"
         }
       ],
       "published": false,
@@ -1881,8 +1888,8 @@
         "ذكر التقرير أن الأبناء أكملوا تعليمهم وتزوجوا.."
       ],
       "script_path": "content/drafts/verified_real/episode-61.md",
-      "draft_status": "deferred_gemini_error_pending_continuation",
-      "draft_word_count": 0
+      "draft_status": "script_written_pending_salah_review",
+      "draft_word_count": 1131
     },
     {
       "episode_id": "social-62-story-62",
@@ -1893,6 +1900,7 @@
       "opening_hook": "قصة سمية: خلافها مع شقيقها حول نصيبها ونصيب شقيقاتها من الميراث، ولجوؤها للقضاء بعد تعثر المحاولات الودية.",
       "topic": "قصة سمية: خلافها مع شقيقها حول نصيبها ونصيب شقيقاتها من الميراث، ولجوؤها للقضاء بعد تعثر المحاولات الودية. لا تقدم استشارة قانونية.",
       "target_words": 3200,
+      "min_words": 1100,
       "visual_keywords": [
         "Egyptian family home documentary",
         "Egyptian neighborhood street",
@@ -1929,6 +1937,7 @@
       "opening_hook": "قضية عن سيدة طالبت بنصيبها من ريع عقار ورثته بعد استئثار شقيقها بالإيجار، وانتهت بحكم لصالحها عن جزء من العقار.",
       "topic": "قضية عن سيدة طالبت بنصيبها من ريع عقار ورثته بعد استئثار شقيقها بالإيجار، وانتهت بحكم لصالحها عن جزء من العقار. اذكر حدود الحكم بدقة.",
       "target_words": 3200,
+      "min_words": 1100,
       "visual_keywords": [
         "Egyptian family home documentary",
         "Egyptian neighborhood street",
@@ -2005,6 +2014,7 @@
       "opening_hook": "قضية عن نزاع شقيقة مع شقيقها حول نصيبها في بيت والدهما، وتقديم عقد صحة توقيع قديم، ثم صدور حكم استئنافي لصالحها.",
       "topic": "قضية عن نزاع شقيقة مع شقيقها حول نصيبها في بيت والدهما، وتقديم عقد صحة توقيع قديم، ثم صدور حكم استئنافي لصالحها. لا تقدم نصيحة قانونية.",
       "target_words": 3200,
+      "min_words": 1100,
       "visual_keywords": [
         "Egyptian family home documentary",
         "Egyptian neighborhood street",
