@@ -410,49 +410,54 @@ FISH_MODEL = "s2.1-pro-free"
 
 
 # Channel loudness standard: -16 LUFS integrated, true peak at or below -1.5 dBTP.
+# Fixed calibration step: measure the narration, apply the gain that lands the
+# programme at -16 LUFS, then a true-peak limiter at -2.5 dBFS (0.75 linear) so
+# the encoded MP3 and the muxed MP4 stay under -1.5 dBTP. Gain alone is not
+# enough: at +4.2 dB this master peaked at +3.1 dBFS before limiting.
 TARGET_LUFS = -16.0
-# The limiter target sits lower than the delivery spec on purpose: MP3 encoding
-# overshoots the sample peak by up to ~1.5 dB, so normalising to -1.5 dBTP here
-# lands above the spec once the file is encoded.
-TARGET_TRUE_PEAK = -3.0
-TARGET_LRA = 11.0
+LIMITER_CEILING = 0.75  # linear amplitude == -2.5 dBFS
+DELIVERY_TRUE_PEAK = -1.5
 
 
 def normalize_loudness(path="story.mp3"):
-    """Two-pass EBU R128 normalisation to the channel standard."""
+    """Calibrate narration loudness to the channel standard (gain + true-peak limiter)."""
     if os.environ.get("SKIP_LOUDNESS_NORMALIZATION", "").strip().lower() in {"1", "true", "yes"}:
         print("::warning::تم تخطي معايرة اللودنس بناءً على SKIP_LOUDNESS_NORMALIZATION.")
         return
     try:
         measured = subprocess.run(
             ["ffmpeg", "-hide_banner", "-nostats", "-i", path,
-             "-af", f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TRUE_PEAK}:LRA={TARGET_LRA}:print_format=json",
+             "-af", f"loudnorm=I={TARGET_LUFS}:TP={DELIVERY_TRUE_PEAK}:LRA=11:print_format=json",
              "-f", "null", "-"],
             capture_output=True, text=True, check=True,
         ).stderr
         payload = json.loads(measured[measured.rindex("{"): measured.rindex("}") + 1])
+        input_i = float(payload["input_i"])
+        input_tp = float(payload["input_tp"])
     except Exception as exc:
         print(f"::warning::تعذر قياس اللودنس ({exc})؛ سيتم استخدام الصوت كما هو.")
         return
+    gain_db = max(0.0, min(12.0, TARGET_LUFS - input_i))
     normalized = path + ".norm.mp3"
-    apply_cmd = [
-        "ffmpeg", "-y", "-hide_banner", "-nostats", "-i", path,
-        "-af", (
-            f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TRUE_PEAK}:LRA={TARGET_LRA}"
-            f":measured_I={payload['input_i']}:measured_TP={payload['input_tp']}"
-            f":measured_LRA={payload['input_lra']}:measured_thresh={payload['input_thresh']}"
-            f":offset={payload['target_offset']}:linear=true"
-        ),
-        "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-q:a", "2", normalized,
-    ]
-    done = subprocess.run(apply_cmd, capture_output=True, text=True)
+    chain = (
+        f"volume={gain_db:.2f}dB,"
+        f"alimiter=level=disabled:limit={LIMITER_CEILING}:attack=5:release=50"
+    )
+    done = subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-nostats", "-i", path, "-af", chain,
+         "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-q:a", "2", normalized],
+        capture_output=True, text=True,
+    )
     if done.returncode != 0 or not os.path.exists(normalized) or os.path.getsize(normalized) < 1000:
         print("::warning::فشل تطبيق معايرة اللودنس؛ سيتم استخدام الصوت الأصلي.")
         if os.path.exists(normalized):
             os.remove(normalized)
         return
     os.replace(normalized, path)
-    print(f"✅ معايرة الصوت: {payload['input_i']} LUFS ← {TARGET_LUFS} LUFS (الهدف)، والذروة كانت {payload['input_tp']} dBTP.")
+    print(
+        f"✅ معايرة الصوت: كان {input_i} LUFS / ذروة {input_tp} dBTP، "
+        f"واتطبق gain {gain_db:.2f} dB مع ليميتر ذروة عند -2.5 dBFS."
+    )
 
 
 def _make_audio_xtts():
