@@ -409,6 +409,52 @@ FISH_TTS_URL = "https://api.fish.audio/v1/tts"
 FISH_MODEL = "s2.1-pro-free"
 
 
+# Channel loudness standard: -16 LUFS integrated, true peak at or below -1.5 dBTP.
+TARGET_LUFS = -16.0
+# The limiter target sits lower than the delivery spec on purpose: MP3 encoding
+# overshoots the sample peak by up to ~1.5 dB, so normalising to -1.5 dBTP here
+# lands above the spec once the file is encoded.
+TARGET_TRUE_PEAK = -3.0
+TARGET_LRA = 11.0
+
+
+def normalize_loudness(path="story.mp3"):
+    """Two-pass EBU R128 normalisation to the channel standard."""
+    if os.environ.get("SKIP_LOUDNESS_NORMALIZATION", "").strip().lower() in {"1", "true", "yes"}:
+        print("::warning::تم تخطي معايرة اللودنس بناءً على SKIP_LOUDNESS_NORMALIZATION.")
+        return
+    try:
+        measured = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-i", path,
+             "-af", f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TRUE_PEAK}:LRA={TARGET_LRA}:print_format=json",
+             "-f", "null", "-"],
+            capture_output=True, text=True, check=True,
+        ).stderr
+        payload = json.loads(measured[measured.rindex("{"): measured.rindex("}") + 1])
+    except Exception as exc:
+        print(f"::warning::تعذر قياس اللودنس ({exc})؛ سيتم استخدام الصوت كما هو.")
+        return
+    normalized = path + ".norm.mp3"
+    apply_cmd = [
+        "ffmpeg", "-y", "-hide_banner", "-nostats", "-i", path,
+        "-af", (
+            f"loudnorm=I={TARGET_LUFS}:TP={TARGET_TRUE_PEAK}:LRA={TARGET_LRA}"
+            f":measured_I={payload['input_i']}:measured_TP={payload['input_tp']}"
+            f":measured_LRA={payload['input_lra']}:measured_thresh={payload['input_thresh']}"
+            f":offset={payload['target_offset']}:linear=true"
+        ),
+        "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-q:a", "2", normalized,
+    ]
+    done = subprocess.run(apply_cmd, capture_output=True, text=True)
+    if done.returncode != 0 or not os.path.exists(normalized) or os.path.getsize(normalized) < 1000:
+        print("::warning::فشل تطبيق معايرة اللودنس؛ سيتم استخدام الصوت الأصلي.")
+        if os.path.exists(normalized):
+            os.remove(normalized)
+        return
+    os.replace(normalized, path)
+    print(f"✅ معايرة الصوت: {payload['input_i']} LUFS ← {TARGET_LUFS} LUFS (الهدف)، والذروة كانت {payload['input_tp']} dBTP.")
+
+
 def _make_audio_xtts():
     """Generate Arabic speech locally by cloning the user's reference voice."""
     if not Path(VOICE_REFERENCE_PATH).exists():
@@ -601,6 +647,8 @@ try:
 except Exception as e:
     print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
     raise
+
+normalize_loudness("story.mp3")
 
 audio_clip = AudioFileClip("story.mp3")
 target_duration = audio_clip.duration
