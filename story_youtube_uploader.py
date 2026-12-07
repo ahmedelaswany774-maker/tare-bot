@@ -806,7 +806,8 @@ if _norm_title(video_title[:100]) in existing_channel_titles(youtube):
     raise SystemExit(0)
 
 hashtags = "#" + " #".join(["قصص", "قصة", "قصص_عربية", "story"])
-full_description = f"{description}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
+AI_DISCLOSURE = "التعليق الصوتي في هذه الحلقة مولّد بالذكاء الاصطناعي، والمشاهد المرئية مواد أرشيفية أو مرخصة."
+full_description = f"{description}\n\n{AI_DISCLOSURE}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
 
 scheduled_publish_at = None
 privacy_status = "public"
@@ -833,21 +834,24 @@ if DRY_RUN:
     print("::notice::DRY_RUN=1: master built, YouTube upload skipped (no video was sent to YouTube).")
     raise SystemExit(0)
 
+upload_body = {
+    "snippet": {
+        "title": video_title[:100],
+        "description": full_description,
+        "tags": keywords,
+        "categoryId": "24",
+    },
+    "status": {
+        "privacyStatus": privacy_status,
+        "selfDeclaredMadeForKids": False,
+        # YouTube altered/synthetic content disclosure: the narration is TTS.
+        "containsSyntheticMedia": True,
+        **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
+    },
+}
 request = youtube.videos().insert(
     part="snippet,status",
-    body={
-        "snippet": {
-            "title": video_title[:100],
-            "description": full_description,
-            "tags": keywords,
-            "categoryId": "24",
-        },
-        "status": {
-            "privacyStatus": privacy_status,
-            "selfDeclaredMadeForKids": False,
-            **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
-        },
-    },
+    body=upload_body,
     media_body=MediaFileUpload("story.mp4"),
 )
 # Persist a remote upload lock BEFORE calling YouTube. If upload succeeds but
@@ -862,7 +866,19 @@ subprocess.run(["git", "add", SERIES_MANIFEST_PATH], check=True)
 subprocess.run(["git", "commit", "-m", f"chore: reserve episode {episode['episode_number']} before YouTube upload"], check=True)
 subprocess.run(["git", "push"], check=True)
 
-response = request.execute()
+try:
+    response = request.execute()
+except Exception as upload_exc:
+    if "containsSyntheticMedia" not in str(upload_exc):
+        raise
+    print(
+        "::warning::YouTube rejected status.containsSyntheticMedia; retrying without the API flag. "
+        "The description still discloses that the narration is synthetic."
+    )
+    upload_body["status"].pop("containsSyntheticMedia", None)
+    response = youtube.videos().insert(
+        part="snippet,status", body=upload_body, media_body=MediaFileUpload("story.mp4")
+    ).execute()
 video_id = response.get("id")
 if not video_id:
     raise RuntimeError("YouTube upload returned no video ID; episode remains locked to prevent duplicate uploads.")
