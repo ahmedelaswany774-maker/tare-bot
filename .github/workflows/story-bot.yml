@@ -7,11 +7,6 @@ name: Story Bot - Episode Video Production and YouTube Publishing
 # A missing approval or incomplete script is a safe skip.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - "content/drafts/**"
-      - "content/trigger/**"
   workflow_dispatch:
     inputs:
       episode_mode:
