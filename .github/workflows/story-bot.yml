@@ -59,7 +59,7 @@ concurrency:
 
 jobs:
   build-draft:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || contains(github.event.head_commit.message, '[produce-episode]') }}
+    if: ${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[produce-episode]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
@@ -312,7 +312,8 @@ jobs:
           PUBLISH_DELAY_MINUTES: '0'
           PUBLISH_SLOT: ${{ inputs.publish_slot }}
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
-          DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
+          # Safety: scheduled runs never publish; publishing happens only through a manual dispatch with an explicit publish_slot.
+          DRY_RUN: ${{ (github.event_name == 'schedule' || inputs.dry_run == 'yes') && '1' || '0' }}
         run: python story_youtube_uploader.py
       - name: Dry-run review assets (96k mp3 + contact sheet + master key frames)
         if: ${{ inputs.dry_run == 'yes' }}
