@@ -94,7 +94,7 @@ jobs:
                   else:
                       body = raw.split('# النص الكامل', 1)[1].split('# ملاحظات المونتاج', 1)[0]
                       word_count = len(body.split())
-                      # Per-episode floor: an episode may set "min_words"; the default stays 2400.
+                      # Per-episode floor: an episode may set "min_words"; default 2400 stays for legacy scripts, current 1100-1600-word format sets min_words 1100.
                       if word_count < int(ep.get('min_words', 2400)):
                           reasons.append(f'script_too_short_{word_count}_words')
               if reasons:
