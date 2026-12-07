@@ -1695,7 +1695,7 @@
           "url": "https://www.elbalad.news/6517271"
         }
       ],
-      "published": false,
+      "published": true,
       "content_type": "verified_real_story",
       "disabled": false,
       "disabled_reason": "",
@@ -1707,8 +1707,11 @@
       "script_path": "content/drafts/verified_real/episode-58.md",
       "draft_status": "deferred_gemini_error_pending_continuation",
       "draft_word_count": 2442,
-      "upload_status": "uploading",
-      "upload_started_at": "2026-12-07T02:35:30+00:00"
+      "upload_status": "published",
+      "upload_started_at": "2026-12-07T02:35:30+00:00",
+      "youtube_video_id": "I6Bo_kxRmcI",
+      "upload_response_at": "2026-12-07T02:35:37+00:00",
+      "published_at": "2026-12-07T02:35:37+00:00"
     },
     {
       "episode_id": "social-59-story-59",
