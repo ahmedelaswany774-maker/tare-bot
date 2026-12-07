@@ -7,6 +7,7 @@ import re
 import subprocess
 import asyncio
 import requests
+import traceback
 from datetime import datetime, timedelta, timezone
 import edge_tts
 from moviepy import VideoFileClip, concatenate_videoclips, AudioFileClip
@@ -109,7 +110,8 @@ def load_episode():
             if "# النص الكامل" not in raw or "# ملاحظات المونتاج" not in raw:
                 continue
             body = raw.split("# النص الكامل", 1)[1].split("# ملاحظات المونتاج", 1)[0]
-            if len(body.split()) < 2400:
+            # Per-episode floor: an episode may set "min_words"; default stays 2400.
+            if len(body.split()) < int(item.get("min_words", 2400)):
                 continue
             eligible.append(item)
     if EPISODE_SELECTOR == "next":
@@ -202,8 +204,10 @@ def generate_story(manifest, episode):
             spoken_lines.append(s)
         spoken = "\n".join(spoken_lines).strip()
         source_words = len(spoken.split())
-        if source_words < 2400:
-            raise ValueError(f"سيناريو الحلقة الواقعية أقصر من الحد الأدنى: {source_words} كلمة.")
+        # Per-episode floor: an episode may set "min_words"; default stays 2400.
+        _min_words = int(episode.get("min_words", 2400))
+        if source_words < _min_words:
+            raise ValueError(f"سيناريو الحلقة الواقعية أقصر من الحد الأدنى ({_min_words}): {source_words} كلمة.")
         print(f"تم تحميل السيناريو الواقعي المكتوب من الريبو مباشرة: {source_words} كلمة.")
         return spoken
 
@@ -696,6 +700,10 @@ def fetch_pexels_clips(keywords, need_duration):
             clips.append(fname)
         except Exception as e:
             print(f"تخطي مقطع بسبب: {e}")
+            print(f"  - الكلمة/المشهد: {kw} | المحاولة: {attempt} | المقاطع المحمّلة: {len(clips)}")
+            _tb = traceback.format_exc().strip().splitlines()[-3:]
+            for _line in _tb:
+                print(f"  stderr: {_line}")
             continue
     return clips
 
