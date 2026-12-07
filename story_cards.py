@@ -182,13 +182,15 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     return lines
 
 
-def _fit(text: str, sizes, max_w: int = MAX_W, max_h: int = MAX_H, spacing: float = 1.45):
-    """Largest size whose wrapped block still fits the safe area."""
+def _fit(text: str, sizes, max_w: int = MAX_W, max_h: int = MAX_H,
+         spacing: float = 1.45, max_lines: int | None = 3):
+    """Largest size whose wrapped block fits the safe area in at most
+    max_lines lines. Type gets bigger, the line count never does."""
     for size in sizes:
         font = _font_at(size)
         lines = _wrap(text, font, max_w)
         line_h = int(size * spacing)
-        if len(lines) * line_h <= max_h:
+        if len(lines) * line_h <= max_h and (max_lines is None or len(lines) <= max_lines):
             return font, lines, line_h
     size = sizes[-1]
     font = _font_at(size)
@@ -198,6 +200,43 @@ def _fit(text: str, sizes, max_w: int = MAX_W, max_h: int = MAX_H, spacing: floa
 
 
 YEAR_RE = re.compile(r"(١[٩٨]\d\d|٢\d\d\d|1[89]\d\d|20\d\d)")
+MAX_LINES = 3
+SPLIT_SIZE = 46
+
+
+def _split_once(text: str) -> tuple[str, str]:
+    """Cut near the middle, preferring a comma so neither card starts mid-phrase."""
+    mid = len(text) // 2
+    best = None
+    for match in re.finditer(r"[،؛]\s*", text):
+        pos = match.end()
+        if 0.25 * len(text) <= pos <= 0.78 * len(text):
+            if best is None or abs(pos - mid) < abs(best - mid):
+                best = pos
+    if best:
+        return text[:best].strip(" ،"), text[best:].strip()
+    words = text.split()
+    if len(words) < 2:
+        return text, ""
+    acc, cut = 0, None
+    for word in words[:-1]:
+        acc += len(word) + 1
+        if cut is None or abs(acc - mid) < abs(cut - mid):
+            cut = acc
+    return text[:cut].strip(), text[cut:].strip()
+
+
+def split_for_cards(text: str, max_lines: int = MAX_LINES, size: int = SPLIT_SIZE) -> list[str]:
+    """Keep every card at three lines or fewer; a longer sentence becomes two
+    cards instead of shrinking the type."""
+    font = _font_at(size)
+    width = int(W * 0.72)
+    if len(_wrap(text, font, width)) <= max_lines:
+        return [text]
+    left, right = _split_once(text)
+    if not right:
+        return [text]
+    return split_for_cards(left, max_lines, size) + split_for_cards(right, max_lines, size)
 
 
 def card_style(text: str, index: int, previous: str | None = None) -> str:
@@ -227,7 +266,8 @@ def make_card(text: str, index: int, out_path: str, previous_style: str | None =
         rest = _sanitize(text.replace(f"{year}،", " ").replace(f"{year},", " ")
                          .replace(year, " ")).strip(" ،")
         big = _font_at(150)
-        cap_font, cap_lines, cap_h = _fit(rest, range(52, 28, -4), max_h=MAX_H - 210) if rest else (None, [], 0)
+        cap_font, cap_lines, cap_h = _fit(rest, range(52, 28, -4), max_h=MAX_H - 210,
+                                          max_lines=2) if rest else (None, [], 0)
         block_h = 150 + (len(cap_lines) * cap_h + 30 if cap_lines else 0)
         y = TOP_PAD + (MAX_H - block_h) // 2
         _draw_text(draw, (W // 2, y + 75), year, big, accent)
@@ -246,7 +286,7 @@ def make_card(text: str, index: int, out_path: str, previous_style: str | None =
             _draw_text(draw, (W // 2, y0 + i * line_h), line, font, accent,
                        stroke_width=2, stroke_fill=(0, 0, 0))
     elif style == "lowside":
-        font, lines, line_h = _fit(text, range(52, 30, -4), max_w=int(W * 0.60))
+        font, lines, line_h = _fit(text, range(52, 30, -4), max_w=int(W * 0.72))
         y_end = H - BOTTOM_PAD
         y0 = y_end - len(lines) * line_h + line_h // 2
         for i, line in enumerate(lines):
@@ -303,8 +343,13 @@ def card_texts_from_script(story_text: str, max_chars: int = 95) -> list[str]:
 
 def build_cards(texts: list[str], out_dir: str = "cards") -> list[str]:
     Path(out_dir).mkdir(parents=True, exist_ok=True)
+    expanded: list[str] = []
+    for text in texts:
+        clean = _sanitize(text)
+        keep_whole = YEAR_RE.search(clean) or len(clean) <= 46
+        expanded.extend([text] if keep_whole else split_for_cards(clean))
     paths, previous = [], None
-    for i, text in enumerate(texts):
+    for i, text in enumerate(expanded):
         path = make_card(text, i, f"{out_dir}/card_{i:03d}.png", previous)
         previous = card_style(_sanitize(text), i, None)
         paths.append(path)
