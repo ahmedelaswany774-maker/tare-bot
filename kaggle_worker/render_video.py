@@ -16,9 +16,11 @@ import json
 import os
 
 try:
-    from moviepy import ImageClip, VideoFileClip, concatenate_videoclips, AudioFileClip
+    from moviepy import (ImageClip, VideoFileClip, ColorClip, concatenate_videoclips,
+                     AudioFileClip)
 except ImportError:  # moviepy 1.x
-    from moviepy.editor import ImageClip, VideoFileClip, concatenate_videoclips, AudioFileClip
+    from moviepy.editor import (ImageClip, VideoFileClip, ColorClip, concatenate_videoclips,
+                            AudioFileClip)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -37,24 +39,55 @@ print(f"وجدت {len(card_files)} كارت و{len(clip_files)} كليب")
 audio_clip = AudioFileClip(os.path.join(HERE, "story.mp3"))
 clip_seconds = 6.0
 usable_clips = [VideoFileClip(os.path.join(HERE, f)).resized(width=1280) for f in clip_files[:5]]
+cards_meta = manifest.get("cards") or []
 
-if card_files:
-    cards = [ImageClip(os.path.join(HERE, f)) for f in card_files]
-    cards_total = max(target_duration - clip_seconds * len(usable_clips), 1.0)
-    per_card = cards_total / max(len(cards), 1)
-    every = max(1, int(180 / per_card) // max(len(usable_clips), 1)) if usable_clips else 0
-    print(f"كروت: {len(cards)} (مدة الكارت {per_card:.1f} ث) | مقاطع: {len(usable_clips)} كل {every} كارت في أول ٣ دقايق")
 
+def _subclip(clip, start, end):
+    try:
+        return clip.subclipped(start, end)
+    except AttributeError:  # moviepy 1.x
+        return clip.subclip(start, end)
+
+
+def _fill(need: float):
+    """Footage between two cards: the stock clips run in order and loop."""
+    parts, total, k = [], 0.0, 0
+    while total < need - 1e-3:
+        take = need - total
+        if usable_clips:
+            clip = usable_clips[k % len(usable_clips)]
+            take = min(clip.duration, take)
+            parts.append(_subclip(clip, 0, take))
+        else:
+            parts.append(ColorClip((1280, 720), color=(4, 8, 13)).with_duration(take))
+        total += take
+        k += 1
+    return concatenate_videoclips(parts, method="chain")
+
+
+if cards_meta:
+    cards_meta = sorted(cards_meta, key=lambda item: float(item["start"]))
+    covered = sum(float(item["duration"]) for item in cards_meta)
+    print(f"كروت: {len(cards_meta)} على التايم لاين، تغطية {covered:.0f} ث "
+          f"({covered / max(target_duration, 1) * 100:.0f}%) | مقاطع: {len(usable_clips)}")
+    segments, cursor = [], 0.0
+    for item in cards_meta:
+        start, duration = float(item["start"]), float(item["duration"])
+        if start > cursor + 0.05:
+            segments.append(_fill(start - cursor))
+        segments.append(ImageClip(os.path.join(HERE, item["file"])).with_duration(duration))
+        cursor = start + duration
+    if cursor < target_duration:
+        segments.append(_fill(target_duration - cursor))
+    final_video = concatenate_videoclips(segments, method="chain")
+elif card_files:
+    print("⚠️ الكروت موجودة بس مفيش تايم لاين — كارت ورا كارت من غير صوت متزامن")
     segments = []
-    ci = 0
-    elapsed = 0.0
-    for i, card in enumerate(cards):
-        segments.append(card.with_duration(per_card))
-        elapsed += per_card
-        if usable_clips and ci < len(usable_clips) and elapsed < 180 and i % every == 0:
-            clip = usable_clips[ci]
-            segments.append(clip.with_duration(min(clip_seconds, clip.duration)))
-            ci += 1
+    per_card = max((target_duration - clip_seconds * len(usable_clips)) / len(card_files), 1.0)
+    for i, name in enumerate(card_files):
+        segments.append(ImageClip(os.path.join(HERE, name)).with_duration(per_card))
+        if usable_clips and i < len(usable_clips):
+            segments.append(_subclip(usable_clips[i], 0, min(clip_seconds, usable_clips[i].duration)))
     final_video = concatenate_videoclips(segments, method="chain")
 else:
     print("⚠️ مفيش كروت — الرندر هيكون ستوك متكرر زي الأول")
