@@ -29,10 +29,7 @@ PROMPT_FILE = ROOT / "prompts" / "system_prompt.txt"
 OUTPUT_DIR = ROOT / "output"
 WORK_DIR = ROOT / ".work"
 WIDTH, HEIGHT, FPS, TARGET_SECONDS = 1080, 1920, 30, 45
-FISH_API_KEY = os.getenv("FISH_API_KEY", "").strip()
-FISH_VOICE_ID = os.getenv("FISH_VOICE_ID", "").strip()
-FISH_TTS_URL = "https://api.fish.audio/v1/tts"
-FISH_MODEL = "s2.1-pro-free"
+NARRATION_AUDIO = os.getenv("NARRATION_AUDIO", "").strip()  # pre-rendered narration from the voice kernel
 MODEL = os.getenv("GEMINI_SCRIPT_MODEL", os.getenv("GEMINI_MODEL", "gemini-2.5-flash"))
 IMAGE_BASE = "https://gen.pollinations.ai/image/"
 POLLINATIONS_API_KEY = os.getenv("POLLINATIONS_API_KEY", "").strip()
@@ -213,13 +210,13 @@ def main_explainer(args) -> int:
     script = " ".join(B.clean(b["narration"]) for b in data["beats"])
     data["script"] = script
     audio = WORK_DIR / "audio.mp3"
-    make_tts(B.tts_text(data["beats"]), audio)   # Fish inline style tags: [excited] hook, [energetic] body, [serious] danger
+    make_tts(B.tts_text(data["beats"]), audio)   # narration supplied by the voice kernel (no TTS here)
     stamp = datetime.now(ZoneInfo("Africa/Cairo")).strftime("%Y%m%d_%H%M%S")
     out_dir = WORK_DIR if args.dry_run else OUTPUT_DIR
     output = out_dir / f"{'dryrun' if args.dry_run else 'video'}_{int(idea['id']):02d}_{safe_slug(data['title'])}_{stamp}.mp4"
     build_explainer_video(data, audio, output)
     meta = {"idea_id": idea["id"], "idea": idea["idea"], "title": data["title"], "caption": data["caption"], "script": script,
-            "duration_seconds": round(media_duration(output), 1), "voice": "Fish Audio configured voice (explainer style tags)",
+            "duration_seconds": round(media_duration(output), 1), "voice": "pre-rendered voice-kernel narration (no in-workflow TTS)",
             "visual_style": "explainer beats: blueprint stage, glossy objects, one-word captions, chips, stickers, danger flash",
             "beats": data["beats"]}
     (out_dir / (output.stem + ".json")).write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -354,62 +351,18 @@ def generate_image(prompt: str, destination: Path, scene: int) -> None:
     print(f"Local motion-graphics scene {scene}/6 ready (Pillow; no image API).")
 
 def make_tts(text: str, output: Path) -> None:
-    """Generate narration with the configured Fish Audio cloned voice; never silently fall back."""
-    if not FISH_API_KEY:
-        raise RuntimeError("FISH_API_KEY غير مضبوط في GitHub Secrets.")
-    if not FISH_VOICE_ID:
-        raise RuntimeError("FISH_VOICE_ID غير مضبوط في GitHub Secrets.")
-
-    chunks = []
-    sentences = re.split(r"(?<=[.!؟?])\s+|\n+", text.strip())
-    current = ""
-    for sentence in sentences:
-        sentence = sentence.strip()
-        if not sentence:
-            continue
-        if len(current) + len(sentence) + 1 > 1400 and current:
-            chunks.append(current)
-            current = sentence
-        else:
-            current = (current + " " + sentence).strip()
-    if current:
-        chunks.append(current)
-    if not chunks:
+    """Attach the pre-rendered narration. No TTS runs here: the voice is made in the
+    voice kernel and handed over as a file; a missing file stops the run."""
+    if not NARRATION_AUDIO:
+        raise RuntimeError("مفيش ملف صوت: لازم NARRATION_AUDIO يشاور على السرد الجاهز. مفيش توليد صوت هنا.")
+    src = Path(NARRATION_AUDIO)
+    if not src.is_file():
+        raise RuntimeError(f"ملف الصوت مش موجود: {src}")
+    if not text.strip():
         raise ValueError("نص التعليق الصوتي فارغ.")
-
-    headers = {
-        "Authorization": f"Bearer {FISH_API_KEY}",
-        "Content-Type": "application/json",
-        "model": FISH_MODEL,
-    }
-    generated = []
-    try:
-        for index, chunk in enumerate(chunks, start=1):
-            response = SESSION.post(
-                FISH_TTS_URL, headers=headers,
-                json={"text": chunk, "reference_id": FISH_VOICE_ID, "format": "mp3"},
-                timeout=180,
-            )
-            response.raise_for_status()
-            part = WORK_DIR / f"fish_voice_{index:03d}.mp3"
-            part.write_bytes(response.content)
-            if part.stat().st_size < 1000:
-                raise RuntimeError(f"Fish Audio returned invalid audio chunk {index}.")
-            generated.append(part)
-            print(f"Fish Audio: الجزء {index}/{len(chunks)}")
-        if len(generated) == 1:
-            shutil.copy2(generated[0], output)
-        else:
-            concat = WORK_DIR / "fish_voice_concat.txt"
-            concat.write_text("".join(f"file '{p.resolve().as_posix()}'\n" for p in generated), encoding="utf-8")
-            run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(concat),
-                 "-c:a", "libmp3lame", "-q:a", "2", str(output)])
-        if not output.exists() or output.stat().st_size < 1000:
-            raise RuntimeError("تعذر إنشاء ملف الصوت النهائي من Fish Audio.")
-    finally:
-        for part in generated:
-            part.unlink(missing_ok=True)
-        (WORK_DIR / "fish_voice_concat.txt").unlink(missing_ok=True)
+    run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vn", "-c:a", "libmp3lame", "-q:a", "2", str(output)])
+    if not output.exists() or output.stat().st_size < 1000:
+        raise RuntimeError("تحويل ملف الصوت فشل.")
 
 
 def media_duration(path: Path) -> float:
@@ -583,7 +536,7 @@ def main() -> int:
     (OUTPUT_DIR / (output.stem + ".json")).write_text(json.dumps({
         "idea_id": idea["id"], "idea": idea["idea"], "title": data["title"],
         "caption": data["caption"], "script": data["script"], "duration_seconds": TARGET_SECONDS,
-        "voice": "Fish Audio configured voice", "presenter": "Kombo - consistent young male 3D cartoon host",
+        "voice": "pre-rendered voice-kernel narration", "presenter": "Kombo - consistent young male 3D cartoon host",
         "visual_style": "6-shot cinematic 3D sequence; presenter/cutaway alternation; high-resolution fail-closed image quality gate",
         "image_provider": "Local Pillow cinematic motion graphics (no image API)"
     }, ensure_ascii=False, indent=2), encoding="utf-8")
