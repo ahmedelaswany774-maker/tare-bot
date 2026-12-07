@@ -204,11 +204,31 @@ def _font_at(size: int):
     return ImageFont.truetype(FONT_PATH, size) if FONT_PATH else ImageFont.load_default()
 
 
+_MEASURE_DRAW = ImageDraw.Draw(Image.new("L", (1, 1)))
+
+
+def _measure(font: ImageFont.FreeTypeFont, text: str, stroke_width: int = 3) -> float:
+    """Width of the text as it will actually be drawn.
+
+    font.getlength() measures the logical string, which is narrower than the
+    shaped, bidi-ordered glyphs that land on the canvas, so long words ran off
+    the frame. textbbox() measures the real drawn box, stroke included.
+    """
+    try:
+        box = _MEASURE_DRAW.textbbox((0, 0), _shape(text), font=font, anchor="lt",
+                                     stroke_width=stroke_width,
+                                     direction="rtl", language="ar")
+    except Exception:
+        box = _MEASURE_DRAW.textbbox((0, 0), _shape(text), font=font, anchor="lt",
+                                     stroke_width=stroke_width)
+    return box[2] - box[0]
+
+
 def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     words, lines, cur = text.split(), [], ""
     for word in words:
         trial = f"{cur} {word}".strip()
-        if font.getlength(trial) <= max_width or not cur:
+        if _measure(font, trial) <= max_width or not cur:
             cur = trial
         else:
             lines.append(cur)
@@ -226,7 +246,9 @@ def _fit(text: str, sizes, max_w: int = MAX_W, max_h: int = MAX_H,
         font = _font_at(size)
         lines = _wrap(text, font, max_w)
         line_h = int(size * spacing)
-        if len(lines) * line_h <= max_h and (max_lines is None or len(lines) <= max_lines):
+        widest = max((_measure(font, line) for line in lines), default=0)
+        if (len(lines) * line_h <= max_h and widest <= max_w
+                and (max_lines is None or len(lines) <= max_lines)):
             return font, lines, line_h
     size = sizes[-1]
     font = _font_at(size)
@@ -381,6 +403,27 @@ def card_texts_from_script(story_text: str, max_chars: int = 95) -> list[str]:
     if current:
         cards.append(current)
     return cards
+
+
+def card_texts_from_notes(script_text: str) -> list[str]:
+    """Read the editor's card list from `# ملاحظات المونتاج`.
+
+    The list lives on the first notes line that mentions «كروت» and carries
+    «…» items. The items are returned in the order they were written, so the
+    number stays the star of the card instead of a split narration sentence.
+    Returns an empty list when the script carries no card list.
+    """
+    if "# ملاحظات المونتاج" not in script_text:
+        return []
+    notes = script_text.split("# ملاحظات المونتاج", 1)[1]
+    for line in notes.splitlines():
+        if "كروت" not in line:
+            continue
+        items = [item.strip() for item in re.findall(r"«([^»]{1,80})»", line)]
+        items = [item for item in items if item]
+        if len(items) >= 2:
+            return items
+    return []
 
 
 def build_cards(texts: list[str], out_dir: str = "cards") -> list[str]:
