@@ -29,6 +29,9 @@ STORY_PACING = os.environ.get("STORY_PACING", "on").strip().lower() not in {"0",
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
+# Publishing slot: two uploads a day at most (14:00 and 20:00 Cairo). A slot
+# makes the upload private with a scheduled publishAt instead of going live now.
+PUBLISH_SLOT = os.environ.get("PUBLISH_SLOT", "").strip()
 DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"}
 METADATA_PATH = "story_metadata.json"
 STATE_PATH = "upload_state.json"
@@ -904,7 +907,23 @@ full_description = f"{description}\n\n{AI_DISCLOSURE}\n\nالمصادر:\n{sourc
 
 scheduled_publish_at = None
 privacy_status = "public"
-if PUBLISH_DELAY_MINUTES > 0:
+CAIRO_TZ = timezone(timedelta(hours=2))
+if PUBLISH_SLOT:
+    try:
+        slot_dt = datetime.fromisoformat(PUBLISH_SLOT.replace("Z", "+00:00"))
+    except ValueError:
+        raise SystemExit(f"::error::صيغة publish_slot غير مفهومة: {PUBLISH_SLOT}")
+    if slot_dt.tzinfo is None:
+        slot_dt = slot_dt.replace(tzinfo=CAIRO_TZ)
+    slot_utc = slot_dt.astimezone(timezone.utc).replace(microsecond=0)
+    if slot_utc <= datetime.now(timezone.utc):
+        # Never fall back to publishing immediately: that is exactly the burst
+        # of uploads this slot exists to prevent.
+        raise SystemExit(f"::error::publish_slot في الماضي ({PUBLISH_SLOT})؛ الرفع اتوقف بدل ما ينشر فورًا.")
+    scheduled_publish_at = slot_utc.isoformat().replace("+00:00", "Z")
+    privacy_status = "private"
+    print(f"🗓️ الرفع مجدول: {scheduled_publish_at} (private لحد الميعاد)")
+elif PUBLISH_DELAY_MINUTES > 0:
     scheduled_publish_at = (
         datetime.now(timezone.utc) + timedelta(minutes=PUBLISH_DELAY_MINUTES)
     ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -1006,8 +1025,13 @@ if verified_channel_id != channel.get("id") or verified_privacy != privacy_statu
         "episode_number": episode["episode_number"], "privacy_status": verified_privacy,
     })
     raise RuntimeError(f"YouTube upload verification mismatch (channel_matches={verified_channel_id == channel.get('id')}, privacy={verified_privacy}). Duplicate upload is blocked.")
-episode["published"] = True
-episode["upload_status"] = "published"
+if scheduled_publish_at:
+    episode["published"] = False
+    episode["upload_status"] = "scheduled"
+    episode["scheduled_publish_at"] = scheduled_publish_at
+else:
+    episode["published"] = True
+    episode["upload_status"] = "published"
 episode["published_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 save_json(SERIES_MANIFEST_PATH, manifest)
 save_json(
