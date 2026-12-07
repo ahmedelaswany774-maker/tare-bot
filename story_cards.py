@@ -144,7 +144,7 @@ def _draw_text(draw: ImageDraw.ImageDraw, xy, text, font, fill, anchor="mm", **k
 MOODS = (
     ((14, 11, 12), (58, 30, 24), (255, 186, 118)),   # opening: warm
     ((7, 10, 18), (18, 26, 40), (150, 176, 214)),    # crisis: cold and dark
-    ((12, 10, 14), (52, 28, 34), (250, 176, 120)),   # ending: warm again
+    ((34, 20, 15), (104, 56, 34), (255, 198, 132)),   # ending: warm again
 )
 
 
