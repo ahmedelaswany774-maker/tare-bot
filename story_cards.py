@@ -940,6 +940,112 @@ def _pack_timeline(desired, duration, gap, end_limit, first_start):
     return placed
 
 
+
+def _norm_ar(text: str) -> str:
+    text = re.sub(r"[\u064B-\u0652\u0670\u0640]", "", text or "")
+    text = re.sub(r"[\u0623\u0625\u0622]", "\u0627", text)
+    text = text.replace("\u0649", "\u064A").replace("\u0629", "\u0647")
+    return text.strip()
+
+
+def _words_alike(a: str, b: str) -> bool:
+    """ASR mangles Arabic words; compare stems and allow a short prefix."""
+    a, b = _norm_ar(a), _norm_ar(b)
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    sa, sb = _stem(a), _stem(b)
+    if sa and sb and (sa == sb or (len(sa) >= 3 and len(sb) >= 3 and (sa.startswith(sb) or sb.startswith(sa)))):
+        return True
+    short, long = (a, b) if len(a) <= len(b) else (b, a)
+    return len(short) >= 3 and long.startswith(short)
+
+
+def _spoken_keys(text: str) -> list[str]:
+    """The words a card is heard by: its label, plus any word in its figure."""
+    number, label = split_number_label(text)
+    words = [w for w in re.split(r"[\s،.:/]+", label) if w]
+    words += [w for w in re.split(r"[\s،.:/]+", number) if re.search(r"[\u0621-\u064A]", w)]
+    keys = []
+    for word in words:
+        if _norm_word(word) in _STOPWORDS:
+            continue
+        if len(_norm_ar(word)) >= 3:
+            keys.append(word)
+    return keys
+
+
+
+def script_word_times(script_text: str, word_times: list[dict]) -> list[float]:
+    """Time of every word in the written narration, taken from the ASR words.
+
+    The ASR mangles Arabic words, so the two streams are aligned as sequences
+    instead of matched word for word; a replaced block borrows the ASR times
+    across its own span."""
+    import difflib
+    script = _narration_only(script_text).split()
+    if not script or not word_times:
+        return []
+    a = [_norm_ar(w) for w in script]
+    b = [_norm_ar(w["w"]) for w in word_times]
+    times: list[float | None] = [None] * len(script)
+    matcher = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                times[i1 + k] = float(word_times[j1 + k]["start"])
+        elif tag == "replace" and j2 > j1:
+            span = j2 - j1
+            for k in range(i2 - i1):
+                j = j1 + min(int(k * span / max(i2 - i1, 1)), span - 1)
+                times[i1 + k] = float(word_times[j]["start"])
+    last = None
+    for i, value in enumerate(times):
+        if value is None:
+            times[i] = last
+        else:
+            last = value
+    nxt = None
+    for i in range(len(times) - 1, -1, -1):
+        if times[i] is None:
+            times[i] = nxt
+        else:
+            nxt = times[i]
+    return [t if t is not None else 0.0 for t in times]
+
+
+def _year_of(text: str) -> str:
+    match = re.search(r"\b(1[89]\d{2}|20\d{2})\b", text)
+    return match.group(1) if match else ""
+
+
+def card_times_from_words(card_texts: list[str], word_times: list[dict],
+                          cursor: int = 0) -> list[float | None]:
+    """Where a dated card is spoken: its label word with its year beside it.
+
+    «7 مارس 2018» must not land on the sentence that says «21 مارس 2022», so the
+    year has to be heard within a few words of the label."""
+    starts = []
+    for text in card_texts:
+        keys = _spoken_keys(text)
+        year = _year_of(text)
+        hit = None
+        for i in range(cursor, len(word_times)):
+            if not any(_words_alike(word_times[i]["w"], key) for key in keys):
+                continue
+            if year:
+                window = " ".join(w["w"] for w in word_times[max(0, i - 5):i + 7])
+                if year not in window:
+                    continue
+            hit = i
+            break
+        starts.append(float(word_times[hit]["start"]) if hit is not None else None)
+        if hit is not None:
+            cursor = hit + 1
+    return starts
+
+
 def _merged_card_text(text: str) -> str:
     if " & " not in text:
         return text
@@ -973,7 +1079,8 @@ def _merge_groups(card_texts: list[str]):
 def card_timeline(card_texts: list[str], script_text: str, audio_duration: float,
                   first_start: float = 8.0, gap: float = 0.0,
                   min_duration: float = 3.0, max_duration: float = 5.0,
-                  footage_min: float = 1.5) -> list[dict]:
+                  footage_min: float = 1.5,
+                  word_times: list[dict] | None = None) -> list[dict]:
     """Each card gets a short window where its number is spoken, not a share of
     the whole video. The footage runs between the cards; the window shrinks
     toward `min_duration` only when the narration speaks the next number sooner
@@ -984,16 +1091,34 @@ def card_timeline(card_texts: list[str], script_text: str, audio_duration: float
         merged_texts[group] = _merged_card_text(
             f"{merged_texts[group]} & {text}" if group in merged_texts else text)
     positions, total_words = card_word_positions(clean, script_text)
-    desired, seen = [], set()
-    for group, pos in zip(groups, positions):
+    aligned = script_word_times(script_text, word_times) if word_times else []
+    if aligned:
+        spoken = [aligned[pos] if pos is not None and pos < len(aligned) else None
+                  for pos in positions]
+        # الكروت اللي فيها سنة: الكلمة لوحدها مش كفاية، السنة لازم تكون مسموعة جنبها
+        dated = [i for i, text in enumerate(clean) if _year_of(text)]
+        if dated:
+            heard = card_times_from_words([clean[i] for i in dated], word_times)
+            for i, when in zip(dated, heard):
+                if when is not None:
+                    spoken[i] = when
+        print(f"✅ توقيت الكروت من الـASR ({len(word_times)} كلمة مسموعة)")
+    else:
+        spoken = [(pos / total_words) * audio_duration if pos is not None else None
+                  for pos in positions]
+        print("⚠️ مفيش توقيت كلمات من الـASR — الكروت على تقدير عدد الكلمات")
+    desired, seen, missing = [], set(), []
+    for group, start_at in zip(groups, spoken):
         if group in seen:
             continue
         seen.add(group)
         text = merged_texts[group]
-        if pos is None:
-            print(f"كارت ملقاش مكانه في السرد — اتشال من التايم لاين: {text}")
+        if start_at is None:
+            missing.append(text)
             continue
-        desired.append((group, text, (pos / total_words) * audio_duration))
+        desired.append((group, text, start_at))
+    for text in missing:
+        print(f"❌ الكارت ملوش رقم مسموع في الصوت — محتاج مراجعة: {text}")
     end_limit = audio_duration - 1.5
     chosen = None
     step = max_duration
