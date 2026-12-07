@@ -139,9 +139,31 @@ def _draw_text(draw: ImageDraw.ImageDraw, xy, text, font, fill, anchor="mm", **k
         draw.text(xy, _shape(text), font=font, fill=fill, anchor=anchor, **kw)
 
 
-def _background(seed: int, index: int) -> Image.Image:
+# Three moods the story moves through: a warm opening, a cold dark crisis,
+# then warmth again at the end. Only the tint changes; the layout never does.
+MOODS = (
+    ((14, 11, 12), (58, 30, 24), (255, 186, 118)),   # opening: warm
+    ((7, 10, 18), (18, 26, 40), (150, 176, 214)),    # crisis: cold and dark
+    ((12, 10, 14), (52, 28, 34), (250, 176, 120)),   # ending: warm again
+)
+
+
+def _mood(phase: float):
+    """Interpolate the three moods so neighbouring cards shift by a hair."""
+    phase = max(0.0, min(1.0, phase))
+    if phase <= 0.5:
+        a, b, t = MOODS[0], MOODS[1], phase / 0.5
+    else:
+        a, b, t = MOODS[1], MOODS[2], (phase - 0.5) / 0.5
+    return tuple(
+        tuple(int(a[i][k] * (1 - t) + b[i][k] * t) for k in range(3))
+        for i in range(3)
+    )
+
+
+def _background(seed: int, phase: float = 0.0) -> Image.Image:
     rnd = random.Random(seed)
-    top, bottom, glow = PALETTES[index % len(PALETTES)]
+    top, bottom, glow = _mood(phase)
     im = Image.new("RGB", (W, H), top)
     d = ImageDraw.Draw(im)
     for y in range(H):
@@ -153,7 +175,7 @@ def _background(seed: int, index: int) -> Image.Image:
     ld = ImageDraw.Draw(layer)
     for k in range(9, 0, -1):
         rr = rad * k / 2
-        ld.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=glow + (12,))
+        ld.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=glow + (14,))
     im = Image.alpha_composite(im.convert("RGBA"), layer.filter(ImageFilter.GaussianBlur(45)))
     vig = Image.new("L", (W, H), 0)
     vd = ImageDraw.Draw(vig)
@@ -161,7 +183,21 @@ def _background(seed: int, index: int) -> Image.Image:
     vig = vig.filter(ImageFilter.GaussianBlur(120))
     dark = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     dark.putalpha(Image.eval(vig, lambda v: 255 - min(255, v + 60)))
-    return Image.alpha_composite(im, dark).convert("RGB")
+    im = Image.alpha_composite(im, dark)
+
+    # film grain: the difference between a designed frame and a black screen
+    grain = Image.effect_noise((W, H), 22).convert("L").convert("RGBA")
+    grain.putalpha(16)
+    im = Image.alpha_composite(im, grain)
+
+    # soft paper texture: a few wide, very faint bands
+    tex = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tex)
+    for i in range(9):
+        y0 = int(H * (i / 9.0)) + rnd.randint(-30, 30)
+        td.rectangle([0, y0, W, y0 + rnd.randint(40, 120)], fill=(255, 255, 255, rnd.randint(3, 7)))
+    im = Image.alpha_composite(im, tex.filter(ImageFilter.GaussianBlur(60)))
+    return im.convert("RGB")
 
 
 def _font_at(size: int):
@@ -254,12 +290,13 @@ def card_style(text: str, index: int, previous: str | None = None) -> str:
     return style
 
 
-def make_card(text: str, index: int, out_path: str, previous_style: str | None = None) -> str:
+def make_card(text: str, index: int, out_path: str, previous_style: str | None = None,
+              phase: float = 0.0) -> str:
     text = _sanitize(text)
     style = card_style(text, index, previous_style)
-    im = _background(seed=index * 7919 + 13, index=index)
+    im = _background(seed=index * 7919 + 13, phase=phase)
     draw = ImageDraw.Draw(im)
-    accent = PALETTES[index % len(PALETTES)][2]
+    accent = _mood(phase)[2]
 
     if style == "date":
         year = YEAR_RE.search(text).group(0)
@@ -299,7 +336,12 @@ def make_card(text: str, index: int, out_path: str, previous_style: str | None =
             _draw_text(draw, (W // 2, y0 + i * line_h), line, font, (255, 255, 255),
                        stroke_width=2, stroke_fill=(0, 0, 0))
 
-    _draw_text(draw, (W - 46, H - 44), WATERMARK, _font_at(26), (255, 255, 255, 150), anchor="rd")
+    wm_font = _font_at(34)
+    wm_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    _draw_text(ImageDraw.Draw(wm_layer), (W - 52, H - 46), WATERMARK, wm_font,
+               (255, 255, 255, 235), anchor="rd", stroke_width=2, stroke_fill=(0, 0, 0, 170))
+    im = Image.alpha_composite(im.convert("RGBA"), wm_layer).convert("RGB")
+    draw = ImageDraw.Draw(im)
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     im.save(out_path, "PNG")
     return out_path
@@ -349,8 +391,9 @@ def build_cards(texts: list[str], out_dir: str = "cards") -> list[str]:
         keep_whole = YEAR_RE.search(clean) or len(clean) <= 46
         expanded.extend([text] if keep_whole else split_for_cards(clean))
     paths, previous = [], None
+    total = max(len(expanded) - 1, 1)
     for i, text in enumerate(expanded):
-        path = make_card(text, i, f"{out_dir}/card_{i:03d}.png", previous)
+        path = make_card(text, i, f"{out_dir}/card_{i:03d}.png", previous, phase=i / total)
         previous = card_style(_sanitize(text), i, None)
         paths.append(path)
     return paths
