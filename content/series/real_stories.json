@@ -1659,7 +1659,7 @@
           "url": "https://gate.ahram.org.eg/News/4747578.aspx"
         }
       ],
-      "published": false,
+      "published": true,
       "content_type": "verified_real_story",
       "disabled": false,
       "disabled_reason": "",
@@ -1671,8 +1671,11 @@
       "script_path": "content/drafts/verified_real/episode-57.md",
       "draft_status": "deferred_gemini_error_pending_continuation",
       "draft_word_count": 0,
-      "upload_status": "uploading",
-      "upload_started_at": "2026-12-07T04:44:05+00:00"
+      "upload_status": "published",
+      "upload_started_at": "2026-12-07T04:44:05+00:00",
+      "youtube_video_id": "ChIWQco75JI",
+      "upload_response_at": "2026-12-07T04:44:11+00:00",
+      "published_at": "2026-12-07T04:44:11+00:00"
     },
     {
       "episode_id": "social-58-story-58",
