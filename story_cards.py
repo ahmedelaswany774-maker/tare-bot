@@ -117,7 +117,11 @@ _LATIN_WORDS = {"etc": "إي تي سي"}
 def _sanitize(text: str) -> str:
     for latin, arabic in _LATIN_WORDS.items():
         text = re.sub(latin, arabic, text, flags=re.IGNORECASE)
+    # a dot between two digits is a decimal point, not punctuation: «45.6»
+    # must never reach the screen as «456».
+    text = re.sub(r"(?<=\d)[.٫](?=\d)", "\u0000", text)
     out = "".join(_UNSAFE_GLYPHS.get(ch, ch) for ch in text)
+    out = out.replace("\u0000", ".")
     # the editor's rule: every figure on screen is written in latin digits.
     out = out.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
     return re.sub(r"\s{2,}", " ", out).strip()
@@ -495,6 +499,35 @@ def _flat_background() -> Image.Image:
 
 SEG_GAP = int(W * 0.012)
 _SEG_SPLIT = re.compile(r"\s+إلى\s+")
+# Noto Kufi Arabic has no full stop and no percent sign, so those two are drawn
+# from a Latin face on the same baseline instead of landing as empty boxes.
+_PUNCT = re.compile(r"([.%])")
+FONT_FALLBACK_CANDIDATES = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+)
+
+
+def _font_fallback_path() -> str:
+    for path in FONT_FALLBACK_CANDIDATES:
+        if Path(path).exists():
+            return path
+    return FONT_PATH
+
+
+FONT_FALLBACK = _font_fallback_path()
+
+
+def _font_fb_px(px: int):
+    path = FONT_FALLBACK or FONT_PATH
+    return ImageFont.truetype(path, max(8, int(px))) if path else ImageFont.load_default()
+
+
+# No Latin face on the runner means the fallback is the Kufi face itself, which
+# has no full stop and no percent sign: use the Arabic forms of both rather than
+# drawing empty boxes.
+_LATIN_PUNCT_OK = bool(FONT_FALLBACK) and FONT_FALLBACK != FONT_PATH
 
 
 def _bbox_anchor(font, text: str, anchor_name: str):
@@ -508,38 +541,46 @@ def _bbox_anchor(font, text: str, anchor_name: str):
 
 
 def _head_segments(number: str):
-    """A figure that carries a word inside it («5 إلى 6») is drawn as pieces:
-    the word sits smaller between the two figures on their shared baseline.
-    One font size for the whole string draws the word much taller than the
-    digits, which reads as a broken card."""
-    parts = [p for p in _SEG_SPLIT.split(number) if p.strip()]
-    if len(parts) < 2:
+    """Pieces of a figure: a word inside a range is set smaller, and a decimal
+    point or percent sign comes from the fallback face."""
+    if not number:
         return None
+    parts = [p for p in _SEG_SPLIT.split(number) if p.strip()]
     segs = []
     for i, part in enumerate(parts):
         if i:
-            segs.append(("إلى", 0.42))
-        segs.append((part, 1.0))
+            segs.append(("إلى", 0.42, "head"))
+        for piece in _PUNCT.split(part):
+            piece = piece.strip()
+            if not piece:
+                continue
+            if _PUNCT.fullmatch(piece):
+                segs.append((piece, 0.88, "punct"))
+            else:
+                segs.append((piece, 1.0, "head"))
+    if len(segs) == 1:
+        return None
     return segs
 
 
 def _fit_segments(segs, cap: int, max_w: int):
     sizes = range(int(cap * 2.2), 40, -6)
-    for px in sizes:
-        fonts = [_font_px(int(px * ratio)) for _, ratio in segs]
-        boxes = [_bbox_anchor(f, t, "rs") for f, (t, _) in zip(fonts, segs)]
+
+    def measure(px):
+        fonts = [_font_px(int(px * r)) if kind == "head" else _font_fb_px(int(px * r))
+                 for _, r, kind in segs]
+        boxes = [_bbox_anchor(f, t, "rs") for f, (t, _, _) in zip(fonts, segs)]
         widths = [-b[0] for b in boxes]
         total = sum(widths) + SEG_GAP * (len(segs) - 1)
         tops = [-b[1] for b in boxes]
         height = max(tops) + max(b[3] for b in boxes)
+        return fonts, boxes, widths, tops, total, height
+
+    for px in sizes:
+        fonts, boxes, widths, tops, total, height = measure(px)
         if total <= max_w and height <= cap:
             return fonts, boxes, widths, tops, height
-    px = sizes[-1]
-    fonts = [_font_px(int(px * ratio)) for _, ratio in segs]
-    boxes = [_bbox_anchor(f, t, "rs") for f, (t, _) in zip(fonts, segs)]
-    widths = [-b[0] for b in boxes]
-    tops = [-b[1] for b in boxes]
-    return fonts, boxes, widths, tops, max(tops) + max(b[3] for b in boxes)
+    return measure(sizes[-1])[:5]
 
 
 def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0,
@@ -556,7 +597,7 @@ def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0,
     if number and segs:
         seg_fonts, seg_boxes, seg_widths, seg_tops, head_h = _fit_segments(
             segs, NUMBER_CAP, NUMBER_MAX_W)
-        head_font, head_w, head_lines = None, sum(seg_widths), [number]
+        head_font, head_w, head_lines = None, sum(seg_widths) + SEG_GAP * (len(segs) - 1), [number]
     elif number:
         head_font, head_h, head_w = _fit_cap(number, NUMBER_CAP, NUMBER_MAX_W)
         head_lines = [number]
@@ -584,12 +625,21 @@ def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0,
     y = top + DASH_H + DASH_GAP
     if seg_fonts:
         baseline = y + max(seg_tops)
-        right = cx + head_w // 2
-        for font, box, width, text in zip(seg_fonts, seg_boxes, seg_widths,
-                                          [t for t, _ in segs]):
-            _draw_text(draw, (right, baseline), text, font, NUMBER_COLOR,
-                       anchor="rs")
-            right -= width + SEG_GAP
+        # a figure is read left to right even on an Arabic card («48.4%» must
+        # never come out as «%4.48»); a phrase like «5 إلى 6» keeps Arabic order.
+        rtl = bool(re.search(r"[\u0621-\u064A]", number))
+        if rtl:
+            cursor = cx + head_w // 2
+            for font, width, (seg_text, _, _) in zip(seg_fonts, seg_widths, segs):
+                _draw_text(draw, (cursor, baseline), seg_text, font, NUMBER_COLOR,
+                           anchor="rs")
+                cursor -= width + SEG_GAP
+        else:
+            cursor = cx - head_w // 2
+            for font, width, (seg_text, _, _) in zip(seg_fonts, seg_widths, segs):
+                _draw_text(draw, (cursor, baseline), seg_text, font, NUMBER_COLOR,
+                           anchor="ls")
+                cursor += width + SEG_GAP
     else:
         _draw_text(draw, (cx, y + head_h // 2), head_lines[0], head_font, NUMBER_COLOR)
 
@@ -743,7 +793,7 @@ def card_texts_from_notes(script_text: str) -> list[str]:
 
 
 _AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
-_LEAD_NUMBER = re.compile(r"^([0-9٠-٩][0-9٠-٩\s,،./–\-]*)\s*(.*)$")
+_LEAD_NUMBER = re.compile(r"^([0-9٠-٩][0-9٠-٩\s,،./–\-%٪]*)\s*(.*)$")
 
 
 def split_number_label(text: str) -> tuple[str, str]:
@@ -765,6 +815,10 @@ def split_number_label(text: str) -> tuple[str, str]:
     number = number.translate(_AR_DIGITS)
     # _sanitize drops the en dash; a range like «5–6» must not read «5 6».
     number = re.sub(r"^(\d+)\s+(\d+)$", r"\1 إلى \2", number)
+    if label in {"%", "٪"}:
+        number, label = f"{number}%", ""
+    if not _LATIN_PUNCT_OK:
+        number = number.replace(".", "٫").replace("%", "٪")
     return number, label
 
 
