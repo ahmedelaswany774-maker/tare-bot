@@ -110,6 +110,10 @@ jobs:
               for number, reasons in blocked:
                   summary.write(f'- Episode {number}: {", ".join(reasons)}\n')
           PY
+      - name: Story script checklist (warning only, never fails the run)
+        if: steps.preflight.outputs.ready == 'true'
+        continue-on-error: true
+        run: python check_story_checklist.py
       - name: Skip video production when no approved episode is ready
         if: steps.preflight.outputs.ready != 'true'
         run: |
