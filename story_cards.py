@@ -583,6 +583,37 @@ def _fit_segments(segs, cap: int, max_w: int):
     return measure(sizes[-1])[:5]
 
 
+def _head_rows(number: str, cap: int):
+    """One figure, or two figures stacked when the card carries both numbers."""
+    numbers = [n.strip() for n in number.split(" / ") if n.strip()] if number else []
+    rows = []
+    for value in numbers[:2]:
+        segs = _head_segments(value) or [(value, 1.0, "head")]
+        fonts, boxes, widths, tops, height = _fit_segments(segs, cap, NUMBER_MAX_W)
+        rows.append({"text": value, "segs": segs, "fonts": fonts,
+                     "widths": widths, "tops": tops, "height": height,
+                     "rtl": bool(re.search(r"[\u0621-\u064A]", value))})
+    return rows
+
+
+def _draw_head_rows(draw, rows, cx, y):
+    for row in rows:
+        baseline = y + max(row["tops"])
+        width = sum(row["widths"]) + SEG_GAP * (len(row["segs"]) - 1)
+        if row["rtl"]:
+            cursor = cx + width // 2
+            for font, w, (seg_text, _, _) in zip(row["fonts"], row["widths"], row["segs"]):
+                _draw_text(draw, (cursor, baseline), seg_text, font, NUMBER_COLOR, anchor="rs")
+                cursor -= w + SEG_GAP
+        else:
+            cursor = cx - width // 2
+            for font, w, (seg_text, _, _) in zip(row["fonts"], row["widths"], row["segs"]):
+                _draw_text(draw, (cursor, baseline), seg_text, font, NUMBER_COLOR, anchor="ls")
+                cursor += w + SEG_GAP
+        y += row["height"] + int(H * 0.02)
+    return y
+
+
 def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0,
                      label_override: str | None = None) -> str:
     """A number card: short gold rule, the figure, and the label under it."""
@@ -592,14 +623,17 @@ def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0,
     im = _flat_background()
     draw = ImageDraw.Draw(im)
 
-    segs = _head_segments(number) if number else None
-    seg_fonts = seg_boxes = seg_widths = seg_tops = None
-    if number and segs:
-        seg_fonts, seg_boxes, seg_widths, seg_tops, head_h = _fit_segments(
-            segs, NUMBER_CAP, NUMBER_MAX_W)
-        head_font, head_w, head_lines = None, sum(seg_widths) + SEG_GAP * (len(segs) - 1), [number]
-    elif number:
-        head_font, head_h, head_w = _fit_cap(number, NUMBER_CAP, NUMBER_MAX_W)
+    rows = _head_rows(number, NUMBER_CAP) if number else []
+    head_font = None
+    if len(rows) == 2:
+        # رقمين على كارت واحد: كل واحد سطر، أصغر عشان يبانوا الاتنين
+        rows = _head_rows(number, int(NUMBER_CAP * 0.62))
+        head_h = sum(r["height"] for r in rows) + int(H * 0.02)
+        head_w = max(sum(r["widths"]) + SEG_GAP * (len(r["segs"]) - 1) for r in rows)
+        head_lines = [number]
+    elif rows:
+        head_h = rows[0]["height"]
+        head_w = sum(rows[0]["widths"]) + SEG_GAP * (len(rows[0]["segs"]) - 1)
         head_lines = [number]
     else:
         # a line of words is set smaller than a figure: it has to read as a
@@ -623,23 +657,10 @@ def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0,
                     cx + DASH_W // 2 - 1, rule_y + DASH_H // 2 - 1], fill=GOLD)
 
     y = top + DASH_H + DASH_GAP
-    if seg_fonts:
-        baseline = y + max(seg_tops)
+    if rows:
         # a figure is read left to right even on an Arabic card («48.4%» must
         # never come out as «%4.48»); a phrase like «5 إلى 6» keeps Arabic order.
-        rtl = bool(re.search(r"[\u0621-\u064A]", number))
-        if rtl:
-            cursor = cx + head_w // 2
-            for font, width, (seg_text, _, _) in zip(seg_fonts, seg_widths, segs):
-                _draw_text(draw, (cursor, baseline), seg_text, font, NUMBER_COLOR,
-                           anchor="rs")
-                cursor -= width + SEG_GAP
-        else:
-            cursor = cx - head_w // 2
-            for font, width, (seg_text, _, _) in zip(seg_fonts, seg_widths, segs):
-                _draw_text(draw, (cursor, baseline), seg_text, font, NUMBER_COLOR,
-                           anchor="ls")
-                cursor += width + SEG_GAP
+        _draw_head_rows(draw, rows, cx, y)
     else:
         _draw_text(draw, (cx, y + head_h // 2), head_lines[0], head_font, NUMBER_COLOR)
 
@@ -807,6 +828,8 @@ def split_number_label(text: str) -> tuple[str, str]:
     if "|" in text:
         text, explicit = (part.strip() for part in text.split("|", 1))
     clean = _sanitize(text)
+    if " / " in clean:  # كارتين مدمجين: الرقمين هما العنوان
+        return clean.strip(), explicit
     match = _LEAD_NUMBER.match(clean)
     if not match:
         return "", explicit or clean
@@ -917,20 +940,60 @@ def _pack_timeline(desired, duration, gap, end_limit, first_start):
     return placed
 
 
+def _merged_card_text(text: str) -> str:
+    if " & " not in text:
+        return text
+    heads, label = [], ""
+    for part in text.split(" & "):
+        head, part_label = split_number_label(part)
+        heads.append(head)
+        label = label or part_label
+    return " / ".join(heads) + (f" | {label}" if label else "")
+
+
+MERGE_MARK = "↔"
+
+
+def _merge_groups(card_texts: list[str]):
+    """A card written with a leading "↔" joins the card above it: two numbers,
+    one card on screen. Every number still anchors itself in the narration, so
+    the merged card lands where its first number is spoken."""
+    clean, group = [], []
+    for text in card_texts:
+        join_previous = text.strip().startswith(MERGE_MARK)
+        body = text.replace(MERGE_MARK, "", 1).strip()
+        clean.append(body)
+        if join_previous and clean[:-1]:
+            group.append(group[-1])
+        else:
+            group.append(len(set(group)))
+    return clean, group
+
+
 def card_timeline(card_texts: list[str], script_text: str, audio_duration: float,
-                  first_start: float = 8.0, gap: float = 0.4,
-                  min_duration: float = 3.0, max_duration: float = 5.0) -> list[dict]:
+                  first_start: float = 8.0, gap: float = 0.0,
+                  min_duration: float = 3.0, max_duration: float = 5.0,
+                  footage_min: float = 1.5) -> list[dict]:
     """Each card gets a short window where its number is spoken, not a share of
     the whole video. The footage runs between the cards; the window shrinks
     toward `min_duration` only when the narration speaks the next number sooner
     than that, and a card with no room left before the end is dropped."""
-    positions, total_words = card_word_positions(card_texts, script_text)
-    desired = []
-    for index, (text, pos) in enumerate(zip(card_texts, positions)):
+    clean, groups = _merge_groups(card_texts)
+    merged_texts = {}
+    for text, group in zip(clean, groups):
+        merged_texts[group] = _merged_card_text(
+            f"{merged_texts[group]} & {text}" if group in merged_texts else text)
+    positions, total_words = card_word_positions(clean, script_text)
+    desired, seen = [], set()
+    for group, pos in zip(groups, positions):
+        if group in seen:
+            continue
+        seen.add(group)
+        text = merged_texts[group]
         if pos is None:
             print(f"كارت ملقاش مكانه في السرد — اتشال من التايم لاين: {text}")
             continue
-        desired.append((index, text, (pos / total_words) * audio_duration))
+        desired.append((group, text, (pos / total_words) * audio_duration))
     end_limit = audio_duration - 1.5
     chosen = None
     step = max_duration
@@ -941,6 +1004,15 @@ def card_timeline(card_texts: list[str], script_text: str, audio_duration: float
         step -= 0.5
     if not chosen:
         chosen = []
+    # بين كل كارت وكارت 1.5 ث صورة على الأقل، وإلا المشاهد بيشوف وميض؛ والكارت
+    # اللي مفيش له وقت يتساب متصل باللي بعده.
+    for i, item in enumerate(chosen[:-1]):
+        nxt = chosen[i + 1]["start"]
+        room = nxt - item["start"] - footage_min
+        if room >= min_duration:
+            item["duration"] = round(min(item["duration"], room), 2)
+        else:
+            item["duration"] = round(nxt - item["start"], 2)
     covered = sum(item["duration"] for item in chosen)
     print(f"تايم لاين الكروت: {len(chosen)} كارت، مدة الكارت {step:.1f} ث، "
           f"تغطية {covered:.0f} ث ({covered / max(audio_duration, 1) * 100:.0f}% "
