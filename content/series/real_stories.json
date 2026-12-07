@@ -1914,6 +1914,11 @@
           "title": "سمية عبد الرازق.. شقيقة لم تتنازل عن حقها في الميراث",
           "publisher": "مصراوي",
           "url": "https://www.masrawy.com/news/news_egypt/details/2018/10/1/1436559/أول-امرأة-حاصلة-على-حكم-ضد-شقيقها-لتمكينها-من-الميراث-حقي-ومش-هسيبه-"
+        },
+        {
+          "title": "أول حكم بحبس مصري رفض توزيع الميراث على شقيقاته (فيديو)",
+          "publisher": "إرم نيوز",
+          "url": "https://www.eremnews.com/society/1487265"
         }
       ],
       "published": false,
@@ -1926,8 +1931,8 @@
         "ذكر التقرير صدور حكم بتمكينها من نصيبها.."
       ],
       "script_path": "content/drafts/verified_real/episode-62.md",
-      "draft_status": "deferred_gemini_error_pending_continuation",
-      "draft_word_count": 0
+      "draft_status": "script_written_pending_salah_review",
+      "draft_word_count": 1105
     },
     {
       "episode_id": "social-63-story-63",
