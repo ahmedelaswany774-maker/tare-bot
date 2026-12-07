@@ -1880,6 +1880,21 @@
           "title": "الأم المثالية في بني سويف: ربنا كرمني في أبنائي بعد وفاة زوجي بالسرطان",
           "publisher": "الوطن",
           "url": "https://www.elwatannews.com/news/details/6478516"
+        },
+        {
+          "title": "الأم المثالية ببنى سويف.. توفى زوجها وعمرها 35 عاما ونجحت فى تربية 3 بنات",
+          "publisher": "اليوم السابع",
+          "url": "https://www.youm7.com/story/2023/3/16/%D8%A7%D9%84%D8%A3%D9%85-%D8%A7%D9%84%D9%85%D8%AB%D8%A7%D9%84%D9%8A%D8%A9-%D8%A8%D8%A8%D9%86%D9%89-%D8%B3%D9%88%D9%8A%D9%81-%D8%AA%D9%88%D9%81%D9%89-%D8%B2%D9%88%D8%AC%D9%87%D8%A7-%D9%88%D8%B9%D9%85%D8%B1%D9%87%D8%A7-35-%D8%B9%D8%A7%D9%85%D8%A7-%D9%88%D9%86%D8%AC%D8%AD%D8%AA/6118062"
+        },
+        {
+          "title": "توفى زوجها بعد صراع مع «السرطان» تاركًا لها 3 بنات.. «صفاء علي» الأم المثالية ببني سويف",
+          "publisher": "المصري اليوم",
+          "url": "https://www.almasryalyoum.com/news/details/2843546"
+        },
+        {
+          "title": "«لوكيميا» و21 سنة كفاح.. رحلة الأم المثالية في بني سويف قبل التكريم - صور",
+          "publisher": "مصراوي",
+          "url": "https://www.masrawy.com/news/news_regions/details/2023/3/17/2384772/-%D9%84%D9%88%D9%83%D9%8A%D9%85%D9%8A%D8%A7-%D9%8821-%D8%B3%D9%86%D8%A9-%D9%83%D9%81%D8%A7%D8%AD-%D8%B1%D8%AD%D9%84%D8%A9-%D8%A7%D9%84%D8%A3%D9%85-%D8%A7%D9%84%D9%85%D8%AB%D8%A7%D9%84%D9%8A%D8%A9-%D9%81%D9%8A-%D8%A8%D9%86%D9%8A-%D8%B3%D9%88%D9%8A%D9%81-%D9%82%D8%A8%D9%84-%D8%A7%D9%84%D8%AA%D9%83%D8%B1%D9%8A%D9%85-%D8%B5%D9%88%D8%B1"
         }
       ],
       "published": false,
@@ -1892,8 +1907,8 @@
         "تخرجت الكبرى في الطب.."
       ],
       "script_path": "content/drafts/verified_real/episode-59.md",
-      "draft_status": "script_revised_pending_salah_review",
-      "draft_word_count": 1514
+      "draft_status": "passed_pending_audio",
+      "draft_word_count": 1515
     },
     {
       "episode_id": "social-60-story-60",
@@ -2159,4 +2174,4 @@
     "requested_at": "2026-11-07",
     "publishing": false
   }
-}
+        }
