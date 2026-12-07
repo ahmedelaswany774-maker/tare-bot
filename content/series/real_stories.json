@@ -1618,7 +1618,7 @@
           "url": "https://www.youm7.com/story/2023/3/21/الأمهات-المثاليات-فى-الجيزة-رحلة-عطاء-بالشقاء-والعمل/6123151"
         }
       ],
-      "published": false,
+      "published": true,
       "content_type": "verified_real_story",
       "disabled": false,
       "disabled_reason": "",
@@ -1630,8 +1630,11 @@
       "script_path": "content/drafts/verified_real/episode-56.md",
       "draft_status": "deferred_gemini_error_pending_continuation",
       "draft_word_count": 0,
-      "upload_status": "uploading",
-      "upload_started_at": "2026-12-07T03:31:42+00:00"
+      "upload_status": "published",
+      "upload_started_at": "2026-12-07T03:31:42+00:00",
+      "youtube_video_id": "W21NSw3bhkA",
+      "upload_response_at": "2026-12-07T03:31:47+00:00",
+      "published_at": "2026-12-07T03:31:47+00:00"
     },
     {
       "episode_id": "social-57-story-57",
