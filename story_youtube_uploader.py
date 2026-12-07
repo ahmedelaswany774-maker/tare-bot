@@ -187,10 +187,20 @@ def generate_story(manifest, episode):
         if start_marker not in raw or end_marker not in raw:
             raise ValueError("ملف السيناريو الواقعي لا يحتوي على حدود النص الكامل المتوقعة.")
         story = raw.split(start_marker, 1)[1].split(end_marker, 1)[0].strip()
-        spoken = "\n".join(
-            line.strip() for line in story.splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        )
+        spoken_lines = []
+        for line in story.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or s == "---":
+                continue
+            # Visual and music directions live in parentheses; they belong to the
+            # edit, never to the narration. Reading them aloud ruins the master.
+            if s.startswith("(") and s.endswith(")"):
+                continue
+            # Speaker labels are markup, not spoken words.
+            if re.fullmatch(r"\*\*الراوي:?\*\*", s):
+                continue
+            spoken_lines.append(s)
+        spoken = "\n".join(spoken_lines).strip()
         source_words = len(spoken.split())
         if source_words < 2400:
             raise ValueError(f"سيناريو الحلقة الواقعية أقصر من الحد الأدنى: {source_words} كلمة.")
@@ -212,6 +222,8 @@ def generate_story(manifest, episode):
             if stripped.startswith("#"):
                 continue
             if stripped.startswith("**التوقيت التقريبي:"):
+                continue
+            if stripped.startswith("(") and stripped.endswith(")"):
                 continue
             line = re.sub(r"\*\*(.*?)\*\*", r"\1", line)
             lines.append(line.strip())
