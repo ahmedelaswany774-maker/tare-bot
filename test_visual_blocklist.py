@@ -1,5 +1,6 @@
 """Guards the visual rules: no monuments/antiquities/tourists in stock footage,
 and card lines keep the narration wording."""
+import ast
 import sys
 from pathlib import Path
 
@@ -7,6 +8,19 @@ for _cand in (Path(__file__).resolve().parent, Path(__file__).resolve().parents[
     sys.path.insert(0, str(_cand))
 
 from story_cards import card_texts_from_script, is_blocked_visual, is_safe_visual
+
+
+def _uploader_path():
+    """The story_youtube_uploader.py that ships next to this test.
+
+    Prefer the sibling copy first: a same-named file elsewhere (for example a
+    scratch copy in /tmp) must never be what the check reads.
+    """
+    here = Path(__file__).resolve()
+    for cand in (here.parent / "story_youtube_uploader.py", Path("story_youtube_uploader.py")):
+        if cand.is_file():
+            return cand
+    raise AssertionError(f"story_youtube_uploader.py not found next to {here}")
 
 
 def test_blocks_egyptian_monuments():
@@ -42,28 +56,37 @@ def test_allowlist_drops_unrecognised_and_unknown_clips():
     assert not is_safe_visual("rain", "https://www.pexels.com/video/rain-on-window-with-pyramid-view-9/")
     assert not is_safe_visual("street", "https://www.pexels.com/video/tourists-on-street-4/")
 
+
 def test_pexels_fetch_can_resolve_is_safe_visual():
-    """fetch_pexels_clips must see is_safe_visual at call time.
+    """fetch_pexels_clips must be able to reach is_safe_visual when it runs.
 
-    Regression: the name used to be imported far below the function, so every
-    Pexels candidate raised NameError and the render fell back to cards only
-    (log: "المقاطع المحمّلة: 0").
+    Regression: the name was imported only further down the file, so every
+    Pexels candidate raised NameError, every clip was skipped and the render
+    fell back to cards only (log line: "المقاطع المحمّلة: 0").
     """
-    import re
-    from pathlib import Path
+    src = _uploader_path()
+    tree = ast.parse(src.read_text(encoding="utf-8"))
+    fn = next(
+        (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "fetch_pexels_clips"),
+        None,
+    )
+    assert fn is not None, f"fetch_pexels_clips is not a top-level function in {src}"
 
-    here = Path(__file__).resolve()
-    src = None
-    for cand in (here.parents[1] / "story_youtube_uploader.py", here.parent / "story_youtube_uploader.py", Path("story_youtube_uploader.py")):
-        if cand.is_file():
-            src = cand
-            break
-    assert src is not None, "story_youtube_uploader.py not found"
-    text = src.read_text(encoding="utf-8")
-    m = re.search(r"def fetch_pexels_clips\(.*?(?=\ndef |\Z)", text, re.S)
-    assert m, "fetch_pexels_clips not found"
-    body = m.group(0)
-    assert "is_safe_visual(" in body, "the visual filter call was removed"
-    local = re.search(r"^\s+from story_cards import[^\n]*is_safe_visual", body, re.M)
-    top = re.search(r"^from story_cards import[^\n]*is_safe_visual", text, re.M)
-    assert local or top, "is_safe_visual is not importable where fetch_pexels_clips runs"
+    used = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "is_safe_visual"}
+    assert "is_safe_visual" in used, "fetch_pexels_clips no longer calls the visual filter"
+
+    def story_cards_names(body):
+        return {
+            alias.name
+            for node in body
+            if isinstance(node, ast.ImportFrom) and node.module == "story_cards"
+            for alias in node.names
+        }
+
+    if "is_safe_visual" in story_cards_names(fn.body):
+        return  # imported inside the function: always resolvable at call time
+
+    assert "is_safe_visual" in story_cards_names(tree.body), (
+        "is_safe_visual is neither imported inside fetch_pexels_clips nor at module "
+        "level, so the call raises NameError and every Pexels clip is skipped"
+    )
