@@ -7,9 +7,12 @@ import re
 import subprocess
 import asyncio
 import requests
+import traceback
 from datetime import datetime, timedelta, timezone
 import edge_tts
-from moviepy import VideoFileClip, concatenate_videoclips, AudioFileClip
+from story_pacing import plan_chunks, episode_wpm, WPM_MIN, WPM_MAX
+from moviepy import (VideoFileClip, ImageClip, ColorClip, concatenate_videoclips,
+                     AudioFileClip)
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 from google.oauth2.credentials import Credentials
@@ -19,12 +22,16 @@ from pathlib import Path
 
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 PEXELS_KEY = os.environ["PEXELS_API_KEY"]
-FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
-FISH_VOICE_ID = os.environ.get("FISH_VOICE_ID", "")
-TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
+# Narration audio is produced OUTSIDE this workflow (Kaggle voice kernel: VoxCPM2 for
+# Iraqi, Chatterbox for Egyptian) and must be supplied as a file. There is no
+# in-workflow TTS: no Fish Audio, no stock-voice fallback.
+AUDIO_INPUT_PATH = os.environ.get("NARRATION_AUDIO", "").strip()
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
+# Publishing slot: two uploads a day at most (14:00 and 20:00 Cairo). A slot
+# makes the upload private with a scheduled publishAt instead of going live now.
+PUBLISH_SLOT = os.environ.get("PUBLISH_SLOT", "").strip()
 DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"}
 METADATA_PATH = "story_metadata.json"
 STATE_PATH = "upload_state.json"
@@ -109,7 +116,8 @@ def load_episode():
             if "# النص الكامل" not in raw or "# ملاحظات المونتاج" not in raw:
                 continue
             body = raw.split("# النص الكامل", 1)[1].split("# ملاحظات المونتاج", 1)[0]
-            if len(body.split()) < 2400:
+            # Per-episode floor: an episode may set "min_words"; default stays 2400.
+            if len(body.split()) < int(item.get("min_words", 2400)):
                 continue
             eligible.append(item)
     if EPISODE_SELECTOR == "next":
@@ -202,8 +210,10 @@ def generate_story(manifest, episode):
             spoken_lines.append(s)
         spoken = "\n".join(spoken_lines).strip()
         source_words = len(spoken.split())
-        if source_words < 2400:
-            raise ValueError(f"سيناريو الحلقة الواقعية أقصر من الحد الأدنى: {source_words} كلمة.")
+        # Per-episode floor: an episode may set "min_words"; default stays 2400.
+        _min_words = int(episode.get("min_words", 2400))
+        if source_words < _min_words:
+            raise ValueError(f"سيناريو الحلقة الواقعية أقصر من الحد الأدنى ({_min_words}): {source_words} كلمة.")
         print(f"تم تحميل السيناريو الواقعي المكتوب من الريبو مباشرة: {source_words} كلمة.")
         return spoken
 
@@ -405,8 +415,7 @@ def _split_text_for_tts(text, max_chars=1500):
     return chunks
 
 
-FISH_TTS_URL = "https://api.fish.audio/v1/tts"
-FISH_MODEL = "s2.1-pro-free"
+
 
 
 # Channel loudness standard: -16 LUFS integrated, true peak at or below -1.5 dBTP.
@@ -500,57 +509,24 @@ def _make_audio_xtts():
     os.remove(list_path)
 
 
-def _make_audio_fish():
-    """Generate story.mp3 using Fish Audio REST API (voice cloning via
-    reference_id = صوتك المستنسخ). Splits long text into chunks (API length
-    limits), synthesizes each, then concatenates them with ffmpeg. Any failure
-    stops production; a different voice must never be substituted."""
-    if not FISH_API_KEY:
-        raise RuntimeError("FISH_API_KEY غير موجود")
-    if not FISH_VOICE_ID:
-        raise RuntimeError("FISH_VOICE_ID غير موجود")
-
-    headers = {
-        "Authorization": f"Bearer {FISH_API_KEY}",
-        "Content-Type": "application/json",
-        "model": FISH_MODEL,
-    }
-
-    chunks = _split_text_for_tts(story_text)
-    print(f"🐟 توليد الصوت عبر Fish Audio ({len(chunks)} جزء)...")
-
-    chunk_files = []
-    for i, chunk in enumerate(chunks):
-        payload = {
-            "text": chunk,
-            "reference_id": FISH_VOICE_ID,
-            "format": "mp3",
-        }
-        resp = requests.post(FISH_TTS_URL, headers=headers, json=payload, timeout=120)
-        resp.raise_for_status()
-
-        chunk_path = f"fish_chunk_{i:03d}.mp3"
-        with open(chunk_path, "wb") as f:
-            f.write(resp.content)
-        chunk_files.append(chunk_path)
-        print(f"   ✅ جزء {i + 1}/{len(chunks)}")
-
-    if len(chunk_files) == 1:
-        os.replace(chunk_files[0], "story.mp3")
-        return
-
-    list_path = "fish_chunks.txt"
-    with open(list_path, "w", encoding="utf-8") as f:
-        for cf in chunk_files:
-            f.write(f"file '{cf}'\n")
+def _use_supplied_audio():
+    """Copy the pre-rendered narration file into story.mp3. No TTS runs here:
+    the voice is made in the voice kernel and handed over as a file."""
+    if not AUDIO_INPUT_PATH:
+        raise SystemExit(
+            "❌ مفيش ملف صوت: لازم NARRATION_AUDIO يشاور على ملف السرد الجاهز. "
+            "الإنتاج اتوقف — مفيش توليد صوت جوه الـworkflow."
+        )
+    src = Path(AUDIO_INPUT_PATH)
+    if not src.is_file():
+        raise SystemExit(f"❌ ملف الصوت مش موجود: {src}")
+    print(f"🎙️ صوت جاهز من {src.name} ({src.stat().st_size / 1048576:.2f} MB) — مفيش توليد صوت هنا")
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
-         "-c", "copy", "story.mp3"],
-        check=True, capture_output=True,
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-vn", "-ar", "24000", "-ac", "1", "story.mp3"],
+        check=True,
     )
-    for cf in chunk_files:
-        os.remove(cf)
-    os.remove(list_path)
+    if not Path("story.mp3").is_file() or Path("story.mp3").stat().st_size == 0:
+        raise SystemExit("❌ تحويل ملف الصوت لـstory.mp3 فشل")
 
 
 def _split_edge_text(text, max_chars=1800):
@@ -642,16 +618,7 @@ async def _make_audio_edge():
             os.remove("edge_audio_parts.txt")
 
 
-try:
-    if TTS_BACKEND == "xtts":
-        _make_audio_xtts()
-    elif TTS_BACKEND == "edge":
-        asyncio.run(_make_audio_edge())
-    else:
-        _make_audio_fish()
-except Exception as e:
-    print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
-    raise
+_use_supplied_audio()
 
 normalize_loudness("story.mp3")
 
@@ -662,13 +629,15 @@ print(f"مدة الصوت: {target_duration:.1f} ثانية")
 print("تم تجاوز فحص الحد الأدنى والأقصى لمدة الحلقة؛ سيتم متابعة الرندر بالمدة الصوتية الفعلية.")
 
 
-def fetch_pexels_clips(keywords, need_duration):
+def fetch_pexels_clips(keywords, need_duration, max_clips=5):
+    from story_cards import is_safe_visual  # imported here: the module-level import runs later in the flow
     headers = {"Authorization": PEXELS_KEY}
     clips = []
+    used_ids = set()
     total = 0.0
     attempt = 0
     max_attempts = len(keywords) * 30
-    while total < need_duration and attempt < max_attempts:
+    while total < need_duration and attempt < max_attempts and len(clips) < max_clips:
         kw = keywords[attempt % len(keywords)]
         attempt += 1
         try:
@@ -682,7 +651,19 @@ def fetch_pexels_clips(keywords, need_duration):
             videos = resp.json().get("videos", [])
             if not videos:
                 continue
-            video = videos[attempt % len(videos)]
+            video = None
+            for candidate in videos:
+                vid = candidate.get("id")
+                if vid in used_ids:
+                    continue
+                if not is_safe_visual(kw, candidate.get("url")):
+                    print(f"  - مقطع مرفوض (مشهد مش متأكد منه أو فيه معبد/أثر/سائح): {candidate.get('url')}")
+                    continue
+                video = candidate
+                break
+            if video is None:
+                continue
+            used_ids.add(video.get("id"))
             files = [f for f in video["video_files"] if f.get("width")]
             files.sort(key=lambda f: f["width"])
             chosen = next((f for f in files if 480 <= f["width"] <= 1080), files[-1])
@@ -696,20 +677,59 @@ def fetch_pexels_clips(keywords, need_duration):
             clips.append(fname)
         except Exception as e:
             print(f"تخطي مقطع بسبب: {e}")
+            print(f"  - الكلمة/المشهد: {kw} | المحاولة: {attempt} | المقاطع المحمّلة: {len(clips)}")
+            _tb = traceback.format_exc().strip().splitlines()[-3:]
+            for _line in _tb:
+                print(f"  stderr: {_line}")
             continue
     return clips
 
 
-clip_files = fetch_pexels_clips(keywords, target_duration)
+clip_files = fetch_pexels_clips(keywords, 30, max_clips=5)
 print(f"تم تحميل {len(clip_files)} مقطع فيديو")
 
 video_clips_paths = clip_files
+
+# الكروت بتتبني قبل أي رندر: كاجل كمان بيرندرها، مش الستوك بس.
+from story_cards import (build_cards, card_texts_from_notes, card_texts_from_script,
+                            card_timeline)
+
+card_texts = []
+_script_path = episode.get("script_path") if isinstance(episode, dict) else None
+if _script_path and Path(_script_path).is_file():
+    card_texts = card_texts_from_notes(Path(_script_path).read_text(encoding="utf-8"))
+card_style = None
+if card_texts:
+    card_style = "number"
+    print(f"كروت من قايمة ملاحظات المونتاج: {len(card_texts)} كارت")
+else:
+    card_texts = card_texts_from_script(story_text)
+    print("مفيش قايمة كروت في الملاحظات — الكروت هتتقسم من السرد")
+# الكارت بيظهر في اللحظة اللي رقمه بيتقال فيها، وبعدها ترجع الصورة.
+_script_raw = ""
+if _script_path and Path(_script_path).is_file():
+    _script_raw = Path(_script_path).read_text(encoding="utf-8")
+_word_times = None
+_words_path = Path("narration_words.json")
+if _words_path.is_file():
+    try:
+        _word_times = json.loads(_words_path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ توقيت الكلمات مش مقروء: {exc}")
+card_plan = card_timeline(card_texts, _script_raw or story_text, target_duration,
+                          word_times=_word_times)
+# الكروت اللي اتدمجت بقت كارت واحد، فبنرندر من التايم لاين نفسه.
+card_texts = [item["text"] for item in card_plan]
+card_files = build_cards(card_texts, "cards", style=card_style)
+print(f"اتعملت {len(card_files)} كارت نصي للهوية")
 
 try:
     from kaggle_client import render_video_via_kaggle
     kaggle_success = render_video_via_kaggle(
         audio_path="story.mp3",
         clip_files=video_clips_paths,
+        card_files=card_files,
+        card_timeline=card_plan,
         target_duration=target_duration,
         output_path="story.mp4",
     )
@@ -719,14 +739,39 @@ except Exception as e:
 
 if not kaggle_success:
     print("↩️ هنكمل الرندر محليًا (Kaggle مش متاح أو فشل)...")
-    video_clips = [VideoFileClip(f).resized(width=1280) for f in clip_files]
-    final_video = concatenate_videoclips(video_clips, method="chain")
+    from story_cards import is_safe_visual
 
-    if final_video.duration < target_duration:
-        loops_needed = math.ceil(target_duration / final_video.duration)
-        final_video = concatenate_videoclips([final_video] * loops_needed, method="chain")
+    usable_clips = [VideoFileClip(path).resized(width=1280) for path in clip_files[:5]]
+    print(f"كروت: {len(card_plan)} من {len(card_files)} | مقاطع: {len(usable_clips)}")
 
-    final_video = final_video.subclipped(0, target_duration)
+    def _fill_local(need):
+        parts, total, k = [], 0.0, 0
+        while total < need - 1e-3:
+            if usable_clips:
+                clip = usable_clips[k % len(usable_clips)]
+                take = min(clip.duration, need - total)
+                try:
+                    parts.append(clip.subclipped(0, take))
+                except AttributeError:
+                    parts.append(clip.subclip(0, take))
+            else:
+                parts.append(ColorClip((1280, 720), color=(4, 8, 13)).with_duration(need - total))
+                take = need - total
+            total += take
+            k += 1
+        return concatenate_videoclips(parts, method="chain")
+
+    segments = []
+    cursor = 0.0
+    for item in card_plan:
+        start, dur = float(item["start"]), float(item["duration"])
+        if start > cursor + 0.05:
+            segments.append(_fill_local(start - cursor))
+        segments.append(ImageClip(card_files[item["index"]]).with_duration(dur))
+        cursor = start + dur
+    if cursor < target_duration:
+        segments.append(_fill_local(target_duration - cursor))
+    final_video = concatenate_videoclips(segments, method="chain").subclipped(0, target_duration)
     final_video = final_video.with_audio(audio_clip)
 
     print("بعمل الفيديو النهائي...")
@@ -777,22 +822,93 @@ if not channel_handle or channel_handle.casefold() != expected_handle:
     raise RuntimeError("Safety stop: OAuth token does not belong to the expected @RowatAlwaqe channel.")
 
 # Duplicate-title guard: never upload a title that is already on the channel.
-def _norm_title(value):
-    return " ".join((value or "").split()).casefold()
+import re
+import unicodedata
 
-def existing_channel_titles(yt):
-    details = yt.channels().list(part="contentDetails", mine=True, maxResults=1).execute()
-    uploads_id = details["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    titles, page = set(), None
+LEDGER = "published_titles.txt"
+
+
+def norm_title(value: str) -> str:
+    """توحيد عربي كامل: همزات، تاء مربوطة، ياء، تشكيل، تطويل، أرقام، ترقيم."""
+    s = unicodedata.normalize("NFKC", value or "")
+    s = s.replace("\u0623", "\u0627").replace("\u0625", "\u0627").replace("\u0622", "\u0627")
+    s = s.replace("\u0649", "\u064a").replace("\u0629", "\u0647")
+    s = s.replace("\u0624", "\u0648").replace("\u0626", "\u064a")
+    s = re.sub(r"[\u064B-\u0652\u0670\u0640]", "", s)
+    s = s.translate(str.maketrans("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669",
+                                  "0123456789"))
+    s = re.sub(r"[^\w\u0600-\u06FF]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip().casefold()
+
+
+def ledger_titles() -> set:
+    try:
+        with open(LEDGER, encoding="utf-8") as fh:
+            return {norm_title(line) for line in fh if line.strip()}
+    except FileNotFoundError:
+        return set()
+
+
+def record_title(title: str) -> None:
+    with open(LEDGER, "a", encoding="utf-8") as fh:
+        fh.write(title.strip() + "\n")
+
+
+def channel_titles(yt) -> dict:
+    """سجل دائم + قائمة الرفع كاملة. أي فشل في القائمة = استثناء (fail closed)."""
+    titles = {key: {"title": key, "id": ""} for key in ledger_titles()}
+    uploads = (
+        yt.channels()
+        .list(part="contentDetails", mine=True)
+        .execute()["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    )
+    token = None
     while True:
-        resp = yt.playlistItems().list(part="snippet", playlistId=uploads_id, maxResults=50, pageToken=page).execute()
-        for it in resp.get("items", []):
-            titles.add(_norm_title(it.get("snippet", {}).get("title", "")))
-        page = resp.get("nextPageToken")
-        if not page:
+        page = (
+            yt.playlistItems()
+            .list(part="snippet", playlistId=uploads, maxResults=50, pageToken=token)
+            .execute()
+        )
+        for item in page.get("items", []):
+            snippet = item.get("snippet", {})
+            titles[norm_title(snippet.get("title", ""))] = {
+                "title": snippet.get("title", ""),
+                "id": (snippet.get("resourceId", {}) or {}).get("videoId", ""),
+            }
+        token = page.get("nextPageToken")
+        if not token:
             return titles
 
-if _norm_title(video_title[:100]) in existing_channel_titles(youtube):
+PART_RE = re.compile(r"(?:\bpart\b|\bالجزء\b|\bبارت\b|\bج\b)\s*[0-9]+\s*$")
+
+
+def root_title(value: str) -> str:
+    """العنوان من غير رقم الجزء: «... Part 2» و«... Part 1» ليهم نفس الجذر."""
+    text = norm_title(value)
+    previous = None
+    while previous != text:
+        previous = text
+        text = PART_RE.sub("", text).strip(" |-")
+    return text
+
+
+def duplicate_root_warning(title: str, existing) -> str:
+    """سلسلة أجزاء مش تكرار — بس اللوج لازم يقول إن الجذر موجود."""
+    root = root_title(title)
+    if not root:
+        return ""
+    for known_norm, info in existing.items():
+        if root_title(info["title"]) == root and known_norm != norm_title(title):
+            return f"جذر مكرر: {info['title']} — {info.get('id', '')}"
+    return ""
+
+
+
+existing_titles = channel_titles(youtube)
+_root_warning = duplicate_root_warning(video_title[:100], existing_titles)
+if _root_warning:
+    print(f"::warning::{_root_warning}")
+if norm_title(video_title[:100]) in existing_titles:
     print(f"::warning::Title already exists on the channel, skipping upload: {video_title[:100]}")
     episode["disabled"] = True
     episode["disabled_reason"] = "duplicate_title_on_channel"
@@ -811,7 +927,23 @@ full_description = f"{description}\n\n{AI_DISCLOSURE}\n\nالمصادر:\n{sourc
 
 scheduled_publish_at = None
 privacy_status = "public"
-if PUBLISH_DELAY_MINUTES > 0:
+CAIRO_TZ = timezone(timedelta(hours=2))
+if PUBLISH_SLOT:
+    try:
+        slot_dt = datetime.fromisoformat(PUBLISH_SLOT.replace("Z", "+00:00"))
+    except ValueError:
+        raise SystemExit(f"::error::صيغة publish_slot غير مفهومة: {PUBLISH_SLOT}")
+    if slot_dt.tzinfo is None:
+        slot_dt = slot_dt.replace(tzinfo=CAIRO_TZ)
+    slot_utc = slot_dt.astimezone(timezone.utc).replace(microsecond=0)
+    if slot_utc <= datetime.now(timezone.utc):
+        # Never fall back to publishing immediately: that is exactly the burst
+        # of uploads this slot exists to prevent.
+        raise SystemExit(f"::error::publish_slot في الماضي ({PUBLISH_SLOT})؛ الرفع اتوقف بدل ما ينشر فورًا.")
+    scheduled_publish_at = slot_utc.isoformat().replace("+00:00", "Z")
+    privacy_status = "private"
+    print(f"🗓️ الرفع مجدول: {scheduled_publish_at} (private لحد الميعاد)")
+elif PUBLISH_DELAY_MINUTES > 0:
     scheduled_publish_at = (
         datetime.now(timezone.utc) + timedelta(minutes=PUBLISH_DELAY_MINUTES)
     ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
@@ -913,8 +1045,17 @@ if verified_channel_id != channel.get("id") or verified_privacy != privacy_statu
         "episode_number": episode["episode_number"], "privacy_status": verified_privacy,
     })
     raise RuntimeError(f"YouTube upload verification mismatch (channel_matches={verified_channel_id == channel.get('id')}, privacy={verified_privacy}). Duplicate upload is blocked.")
-episode["published"] = True
-episode["upload_status"] = "published"
+try:
+    record_title(video_title[:100])
+except Exception as exc:  # noqa: BLE001
+    print(f"⚠️ مش قادر أكتب سجل العناوين: {exc}")
+if scheduled_publish_at:
+    episode["published"] = False
+    episode["upload_status"] = "scheduled"
+    episode["scheduled_publish_at"] = scheduled_publish_at
+else:
+    episode["published"] = True
+    episode["upload_status"] = "published"
 episode["published_at"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 save_json(SERIES_MANIFEST_PATH, manifest)
 save_json(

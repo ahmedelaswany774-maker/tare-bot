@@ -6,7 +6,7 @@ sys.path.insert(0,os.path.dirname(__file__))
 from art import bg,title_card,thumb
 from scenes import SC
 cfg=json.load(open(sys.argv[1]));W='work';os.makedirs(W+'/ch',exist_ok=True)
-VOICE='ar-EG-ShakirNeural';RATE=os.getenv('RATE','+10%');BACKEND=os.getenv('TTS_BACKEND','fish')
+NARRATION_DIR=os.getenv('NARRATION_DIR','')  # pre-rendered chapter audio from the voice kernel; no TTS here
 import requests
 lines=[l.strip() for l in open(cfg['script'],encoding='utf-8').read().split('\n')[3:] if l.strip()]
 chs=[];cur=None
@@ -14,46 +14,20 @@ for l in lines:
     if l.startswith('الفصل '): cur=[l.split(':',1)[1].strip(),[]];chs.append(cur)
     elif cur: cur[1].append(l)
 print('chapters',len(chs),'words',sum(len(p.split()) for c in chs for p in c[1]))
-def fish_one(txt,out):
-    h={'Authorization':'Bearer '+os.environ['FISH_API_KEY'],'Content-Type':'application/json','model':'s2.1-pro-free'}
-    for i in range(8):
-        try:
-            r=requests.post('https://api.fish.audio/v1/tts',headers=h,json={'text':txt,'reference_id':os.environ['FISH_VOICE_ID'],'format':'mp3'},timeout=180)
-            r.raise_for_status();open(out,'wb').write(r.content)
-            if os.path.getsize(out)>500: return
-        except Exception as e: print('fish retry',i,str(e)[:100])
-        time.sleep(3+3*i)
-    raise SystemExit('fish tts failed '+out)
-def pieces(t):
-    # keep each request under ~700 chars, split at sentence ends (Fish never gets a different voice substituted)
-    out=[];cur=''
-    for s in re.split(r'(?<=[.!؟?…])\s+',t):
-        if cur and len(cur)+len(s)>700: out.append(cur);cur=s
-        else: cur=(cur+' '+s).strip()
-    if cur: out.append(cur)
-    return out
-async def one(txt,out):
-    if BACKEND=='fish':
-        await asyncio.get_event_loop().run_in_executor(None,fish_one,txt,out);return
-    for i in range(6):
-        try:
-            await edge_tts.Communicate(txt,VOICE,rate=RATE).save(out)
-            if os.path.getsize(out)>500: return
-        except Exception as e: print('retry',e)
-        await asyncio.sleep(2+i)
-    raise SystemExit('tts failed '+out)
-async def tts():
-    sem=asyncio.Semaphore(2 if BACKEND=='fish' else 8)
-    async def job(ci,pi,t):
-        o=f'{W}/a_{ci:02d}_{pi:03d}.mp3'
-        if os.path.exists(o) and os.path.getsize(o)>500: return
-        async with sem: await one(t,o)
-    jobs=[];
-    for ci,(t,ps) in enumerate(chs):
-        items=[t+'.']+[x for p in ps for x in pieces(p)]
-        jobs+= [job(ci,pi,p) for pi,p in enumerate(items)]
-    await asyncio.gather(*jobs)
-asyncio.run(tts())
+def tts():
+    # No TTS in this script. Narration is rendered outside (voice kernel:
+    # VoxCPM2 for Iraqi, Chatterbox for Egyptian) as one file per chapter.
+    if not NARRATION_DIR or not os.path.isdir(NARRATION_DIR):
+        raise SystemExit('❌ مفيش مجلد صوت جاهز: لازم NARRATION_DIR فيه a_00.mp3, a_01.mp3 ... لكل فصل. مفيش توليد صوت هنا.')
+    for ci,(t,_) in enumerate(chs):
+        src=os.path.join(NARRATION_DIR,'a_%02d.mp3'%ci)
+        if not os.path.isfile(src):
+            raise SystemExit('❌ ملف صوت الفصل %d مش موجود: %s'%(ci,src))
+        dst=f'{W}/a_{ci:02d}_000.mp3'
+        if not (os.path.exists(dst) and os.path.getsize(dst)>500):
+            subprocess.run(['ffmpeg','-y','-loglevel','error','-i',src,'-ar','44100','-ac','1',dst],check=True)
+        print('chapter',ci,'voice ready')
+tts()
 def dur(f): return float(subprocess.check_output(['ffprobe','-v','error','-show_entries','format=duration','-of','csv=p=0',f]))
 def run(a): subprocess.run(a,check=True)
 mains=cfg['mains']
