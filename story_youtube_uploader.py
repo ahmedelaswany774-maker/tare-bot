@@ -745,6 +745,7 @@ print("تم تجاوز فحص الحد الأدنى والأقصى لمدة ال
 
 
 def fetch_pexels_clips(keywords, need_duration, max_clips=5):
+    from story_cards import is_safe_visual  # imported here: the module-level import runs later in the flow
     headers = {"Authorization": PEXELS_KEY}
     clips = []
     used_ids = set()
