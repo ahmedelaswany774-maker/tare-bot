@@ -127,6 +127,17 @@ jobs:
         if: steps.preflight.outputs.ready == 'true'
         run: python -m py_compile story_youtube_uploader.py
 
+      - name: Run visual blocklist and helper tests
+        run: |
+          python - <<'PY'
+          import test_visual_blocklist as t
+          names = sorted(n for n in dir(t) if n.startswith('test_'))
+          for n in names:
+              getattr(t, n)()
+              print(f'ok - {n}')
+          print(f'{len(names)} tests passed')
+          PY
+
       - name: Validate YouTube OAuth JSON before installing production packages
         id: oauth_payload
         if: steps.preflight.outputs.ready == 'true'
