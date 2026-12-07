@@ -15,9 +15,10 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-W, H = 1280, 720
-TOP_PAD, BOTTOM_PAD = 72, 132
-MAX_W = W - 200
+W, H = 1920, 1080
+SCALE = W / 1280.0  # every legacy size below was tuned on a 1280x720 frame
+TOP_PAD, BOTTOM_PAD = int(72 * SCALE), int(132 * SCALE)
+MAX_W = W - int(200 * SCALE)
 MAX_H = H - TOP_PAD - BOTTOM_PAD
 WATERMARK = "قصص واقعية"
 
@@ -201,7 +202,8 @@ def _background(seed: int, phase: float = 0.0) -> Image.Image:
 
 
 def _font_at(size: int):
-    return ImageFont.truetype(FONT_PATH, size) if FONT_PATH else ImageFont.load_default()
+    px = max(8, int(size * SCALE))
+    return ImageFont.truetype(FONT_PATH, px) if FONT_PATH else ImageFont.load_default()
 
 
 _MEASURE_DRAW = ImageDraw.Draw(Image.new("L", (1, 1)))
@@ -245,7 +247,7 @@ def _fit(text: str, sizes, max_w: int = MAX_W, max_h: int = MAX_H,
     for size in sizes:
         font = _font_at(size)
         lines = _wrap(text, font, max_w)
-        line_h = int(size * spacing)
+        line_h = int(size * SCALE * spacing)
         widest = max((_measure(font, line) for line in lines), default=0)
         if (len(lines) * line_h <= max_h and widest <= max_w
                 and (max_lines is None or len(lines) <= max_lines)):
@@ -253,7 +255,7 @@ def _fit(text: str, sizes, max_w: int = MAX_W, max_h: int = MAX_H,
     size = sizes[-1]
     font = _font_at(size)
     lines = _wrap(text, font, max_w)
-    line_h = int(size * spacing)
+    line_h = int(size * SCALE * spacing)
     return font, lines[: max(1, max_h // line_h)], line_h
 
 
@@ -426,8 +428,101 @@ def card_texts_from_notes(script_text: str) -> list[str]:
     return []
 
 
-def build_cards(texts: list[str], out_dir: str = "cards") -> list[str]:
+_AR_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+_LEAD_NUMBER = re.compile(r"^([0-9٠-٩][0-9٠-٩\s,،./–\-]*)\s*(.*)$")
+
+
+def split_number_label(text: str) -> tuple[str, str]:
+    """Split a card item into the number that leads it and the label after it.
+
+    «٩٠ قرشًا» -> ("90", "قرشًا") · «٥–٦ سنوات» -> ("5–6", "سنوات") ·
+    «الصف الثاني الابتدائي» -> ("", "الصف الثاني الابتدائي").
+    """
+    clean = _sanitize(text)
+    match = _LEAD_NUMBER.match(clean)
+    if not match:
+        return "", clean
+    number = match.group(1).strip(" ،")
+    label = match.group(2).strip(" ،")
+    number = number.translate(_AR_DIGITS)
+    # _sanitize drops the en dash; a range like «5–6» must not read «5 6».
+    number = re.sub(r"^(\d+)\s+(\d+)$", r"\1 إلى \2", number)
+    return number, label
+
+
+def make_number_card(text: str, index: int, out_path: str, phase: float = 0.0) -> str:
+    """The number is the star: a big latin-digit figure, a thin gold rule above
+    it and the label underneath, on a soft dark plate so the footage shows
+    through."""
+    number, label = split_number_label(text)
+    im = _background(seed=index * 7919 + 13, phase=phase)
+    accent = _mood(phase)[2]
+
+    if number:
+        head_font, head_lines, head_h = _fit(number, range(210, 60, -10),
+                                             max_w=int(W * 0.80), max_h=int(H * 0.42),
+                                             max_lines=2)
+    else:
+        head_font, head_lines, head_h = _fit(label, range(92, 30, -4),
+                                             max_w=int(W * 0.70), max_h=int(H * 0.34),
+                                             max_lines=3)
+        label = ""
+    tail_font, tail_lines, tail_h = _fit(label, range(84, 30, -4),
+                                         max_w=int(W * 0.74), max_h=int(H * 0.20),
+                                         max_lines=2) if label else (None, [], 0)
+
+    rule_gap = int(H * 0.045)
+    block_h = len(head_lines) * head_h + (rule_gap + len(tail_lines) * tail_h if tail_lines else 0)
+    top = TOP_PAD + max((MAX_H - block_h) // 2, 0)
+
+    plate_pad_x, plate_pad_y = int(W * 0.07), int(H * 0.06)
+    widest = max([_measure(head_font, line) for line in head_lines] +
+                 ([_measure(tail_font, line) for line in tail_lines] if tail_lines else [0]))
+    cx, cy = W // 2, top + block_h // 2
+    half_w = int(widest / 2) + plate_pad_x
+    half_h = block_h // 2 + plate_pad_y
+    plate = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(plate).rounded_rectangle(
+        [cx - half_w, cy - half_h, cx + half_w, cy + half_h],
+        radius=int(H * 0.035), fill=(6, 9, 16, 130))
+    plate = plate.filter(ImageFilter.GaussianBlur(int(H * 0.014)))
+    im = Image.alpha_composite(im.convert("RGBA"), plate).convert("RGB")
+    draw = ImageDraw.Draw(im)
+
+    y = top + head_h // 2
+    for line in head_lines:
+        _draw_text(draw, (cx, y), line, head_font, (255, 255, 255),
+                   stroke_width=max(2, int(3 * SCALE)), stroke_fill=(0, 0, 0))
+        y += head_h
+    if tail_lines:
+        rule_y = top + len(head_lines) * head_h + int(rule_gap * 0.35)
+        rule_w = max(int(_measure(head_font, head_lines[-1]) * 0.42), int(W * 0.10))
+        draw.line([(cx - rule_w // 2, rule_y), (cx + rule_w // 2, rule_y)],
+                  fill=accent, width=max(3, int(5 * SCALE)))
+        y = rule_y + int(rule_gap * 0.65) + tail_h // 2
+        for line in tail_lines:
+            _draw_text(draw, (cx, y), line, tail_font, accent)
+            y += tail_h
+
+    wm_font = _font_at(34)
+    wm_layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    _draw_text(ImageDraw.Draw(wm_layer), (W - int(52 * SCALE), H - int(46 * SCALE)),
+               WATERMARK, wm_font, (255, 255, 255, 235), anchor="rd",
+               stroke_width=2, stroke_fill=(0, 0, 0, 170))
+    im = Image.alpha_composite(im.convert("RGBA"), wm_layer).convert("RGB")
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    im.save(out_path, "PNG")
+    return out_path
+
+
+def build_cards(texts: list[str], out_dir: str = "cards", style: str | None = None) -> list[str]:
     Path(out_dir).mkdir(parents=True, exist_ok=True)
+    if style == "number":
+        paths = []
+        total = max(len(texts) - 1, 1)
+        for i, text in enumerate(texts):
+            paths.append(make_number_card(text, i, f"{out_dir}/card_{i:03d}.png", phase=i / total))
+        return paths
     expanded: list[str] = []
     for text in texts:
         clean = _sanitize(text)
