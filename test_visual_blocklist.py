@@ -41,3 +41,29 @@ def test_allowlist_drops_unrecognised_and_unknown_clips():
     assert not is_safe_visual("family", "https://www.pexels.com/video/happy-family-9/")
     assert not is_safe_visual("rain", "https://www.pexels.com/video/rain-on-window-with-pyramid-view-9/")
     assert not is_safe_visual("street", "https://www.pexels.com/video/tourists-on-street-4/")
+
+def test_pexels_fetch_can_resolve_is_safe_visual():
+    """fetch_pexels_clips must see is_safe_visual at call time.
+
+    Regression: the name used to be imported far below the function, so every
+    Pexels candidate raised NameError and the render fell back to cards only
+    (log: "المقاطع المحمّلة: 0").
+    """
+    import re
+    from pathlib import Path
+
+    here = Path(__file__).resolve()
+    src = None
+    for cand in (here.parents[1] / "story_youtube_uploader.py", here.parent / "story_youtube_uploader.py", Path("story_youtube_uploader.py")):
+        if cand.is_file():
+            src = cand
+            break
+    assert src is not None, "story_youtube_uploader.py not found"
+    text = src.read_text(encoding="utf-8")
+    m = re.search(r"def fetch_pexels_clips\(.*?(?=\ndef |\Z)", text, re.S)
+    assert m, "fetch_pexels_clips not found"
+    body = m.group(0)
+    assert "is_safe_visual(" in body, "the visual filter call was removed"
+    local = re.search(r"^\s+from story_cards import[^\n]*is_safe_visual", body, re.M)
+    top = re.search(r"^from story_cards import[^\n]*is_safe_visual", text, re.M)
+    assert local or top, "is_safe_visual is not importable where fetch_pexels_clips runs"
