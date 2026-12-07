@@ -10,7 +10,7 @@ import requests
 import traceback
 from datetime import datetime, timedelta, timezone
 import edge_tts
-from moviepy import VideoFileClip, concatenate_videoclips, AudioFileClip
+from moviepy import VideoFileClip, ImageClip, concatenate_videoclips, AudioFileClip
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 from google.oauth2.credentials import Credentials
@@ -666,13 +666,14 @@ print(f"مدة الصوت: {target_duration:.1f} ثانية")
 print("تم تجاوز فحص الحد الأدنى والأقصى لمدة الحلقة؛ سيتم متابعة الرندر بالمدة الصوتية الفعلية.")
 
 
-def fetch_pexels_clips(keywords, need_duration):
+def fetch_pexels_clips(keywords, need_duration, max_clips=5):
     headers = {"Authorization": PEXELS_KEY}
     clips = []
+    used_ids = set()
     total = 0.0
     attempt = 0
     max_attempts = len(keywords) * 30
-    while total < need_duration and attempt < max_attempts:
+    while total < need_duration and attempt < max_attempts and len(clips) < max_clips:
         kw = keywords[attempt % len(keywords)]
         attempt += 1
         try:
@@ -686,7 +687,19 @@ def fetch_pexels_clips(keywords, need_duration):
             videos = resp.json().get("videos", [])
             if not videos:
                 continue
-            video = videos[attempt % len(videos)]
+            video = None
+            for candidate in videos:
+                vid = candidate.get("id")
+                if vid in used_ids:
+                    continue
+                if not is_safe_visual(kw, candidate.get("url")):
+                    print(f"  - مقطع مرفوض (مشهد مش متأكد منه أو فيه معبد/أثر/سائح): {candidate.get('url')}")
+                    continue
+                video = candidate
+                break
+            if video is None:
+                continue
+            used_ids.add(video.get("id"))
             files = [f for f in video["video_files"] if f.get("width")]
             files.sort(key=lambda f: f["width"])
             chosen = next((f for f in files if 480 <= f["width"] <= 1080), files[-1])
@@ -708,7 +721,7 @@ def fetch_pexels_clips(keywords, need_duration):
     return clips
 
 
-clip_files = fetch_pexels_clips(keywords, target_duration)
+clip_files = fetch_pexels_clips(keywords, 30, max_clips=5)
 print(f"تم تحميل {len(clip_files)} مقطع فيديو")
 
 video_clips_paths = clip_files
@@ -727,14 +740,32 @@ except Exception as e:
 
 if not kaggle_success:
     print("↩️ هنكمل الرندر محليًا (Kaggle مش متاح أو فشل)...")
-    video_clips = [VideoFileClip(f).resized(width=1280) for f in clip_files]
-    final_video = concatenate_videoclips(video_clips, method="chain")
+    from story_cards import build_cards, card_texts_from_script, is_safe_visual
 
-    if final_video.duration < target_duration:
-        loops_needed = math.ceil(target_duration / final_video.duration)
-        final_video = concatenate_videoclips([final_video] * loops_needed, method="chain")
+    card_texts = card_texts_from_script(story_text)
+    card_files = build_cards(card_texts, "cards")
+    print(f"اتعملت {len(card_files)} كارت نصي للهوية")
 
-    final_video = final_video.subclipped(0, target_duration)
+    clip_seconds = 6.0
+    usable_clips = clip_files[:5]
+    cards_total = max(target_duration - clip_seconds * len(usable_clips), 1.0)
+    per_card = cards_total / max(len(card_files), 1)
+    # الستوك في أول ٣ دقايق بس، وبعدها كارت ورا كارت
+    cards_in_window = max(1, min(len(card_files), int(180 / per_card)))
+    every = max(1, cards_in_window // max(len(usable_clips), 1)) if usable_clips else 0
+    print(f"كروت: {len(card_files)} (مدة الكارت {per_card:.1f} ث) | مقاطع: {len(usable_clips)} كل {every} كارت في أول ٣ دقايق")
+
+    segments = []
+    ci = 0
+    elapsed = 0.0
+    for i, path in enumerate(card_files):
+        segments.append(ImageClip(path).with_duration(per_card))
+        elapsed += per_card
+        if usable_clips and ci < len(usable_clips) and elapsed < 180 and i % every == 0:
+            clip = VideoFileClip(usable_clips[ci]).resized(width=1280)
+            segments.append(clip.with_duration(min(clip_seconds, clip.duration)))
+            ci += 1
+    final_video = concatenate_videoclips(segments, method="chain").subclipped(0, target_duration)
     final_video = final_video.with_audio(audio_clip)
 
     print("بعمل الفيديو النهائي...")
