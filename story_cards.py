@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import glob
 import random
-import urllib.request
 import re
 import subprocess
+import urllib.request
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H = 1280, 720
+TOP_PAD, BOTTOM_PAD = 72, 132
+MAX_W = W - 200
+MAX_H = H - TOP_PAD - BOTTOM_PAD
 WATERMARK = "قصص واقعية"
 
 PALETTES = [
@@ -25,7 +28,6 @@ PALETTES = [
     ((11, 11, 20), (38, 38, 66), (205, 212, 250)),
 ]
 
-
 BLOCKED_VISUAL_TERMS = (
     "temple", "pyramid", "hieroglyph", "pharaoh", "sphinx", "monument",
     "ancient", "ruin", "ruins", "museum", "statue", "obelisk", "luxor",
@@ -34,7 +36,6 @@ BLOCKED_VISUAL_TERMS = (
     "تمثال", "آثار", "اثار", "أثر", "اثري", "سائح", "سياح", "متحف", "أبو الهول",
     "الكرنك", "الأقصر", "اسوان", "أسوان",
 )
-
 
 SAFE_VISUAL_TERMS = (
     "street", "night", "rain", "window", "curtain", "door", "chair", "table",
@@ -49,6 +50,12 @@ SAFE_VISUAL_TERMS = (
 )
 
 
+def is_blocked_visual(*fields) -> bool:
+    """True when any field mentions an antiquity, monument or tourist scene."""
+    blob = " ".join(str(f or "") for f in fields).lower()
+    return any(term in blob for term in BLOCKED_VISUAL_TERMS)
+
+
 def is_safe_visual(*fields) -> bool:
     """Allowlist gate: a clip is used only when its own page slug names a plain,
     faceless scene we recognise AND nothing blocked appears anywhere. Pexels
@@ -57,12 +64,6 @@ def is_safe_visual(*fields) -> bool:
     if is_blocked_visual(*fields):
         return False
     return any(term in blob for term in SAFE_VISUAL_TERMS)
-
-
-def is_blocked_visual(*fields) -> bool:
-    """True when any field mentions an antiquity, monument or tourist scene."""
-    blob = " ".join(str(f or "") for f in fields).lower()
-    return any(term in blob for term in BLOCKED_VISUAL_TERMS)
 
 
 FONT_URL = ("https://github.com/googlefonts/noto-fonts/raw/main/hinted/ttf/"
@@ -99,13 +100,22 @@ def _font_path() -> str:
 
 FONT_PATH = _font_path()
 
-
-_UNSAFE_GLYPHS = {".": "", "!": "", ",": "،", "?": "؟"}
+# Noto Kufi Arabic has no Latin letters and no ASCII punctuation at all, so
+# every character that would draw as an empty box is swapped or dropped here.
+_UNSAFE_GLYPHS = {
+    ".": "", "!": "", ",": "،", "?": "؟", ":": "؛", "*": "", "«": "", "»": "",
+    "–": " ", "—": " ", "…": " ", '"': " ", "'": " ", "(": " ", ")": " ",
+    "e": "", "t": "", "c": "", "a": "", "b": "", "d": "", "f": "", "g": "",
+    "h": "", "i": "", "j": "", "k": "", "l": "", "m": "", "n": "", "o": "",
+    "p": "", "q": "", "r": "", "s": "", "u": "", "v": "", "w": "", "x": "",
+    "y": "", "z": "",
+}
+_LATIN_WORDS = {"etc": "إي تي سي"}
 
 
 def _sanitize(text: str) -> str:
-    """Noto Kufi Arabic has no ASCII '.' or '!'; swap or drop them so the card
-    never shows a tofu box."""
+    for latin, arabic in _LATIN_WORDS.items():
+        text = re.sub(latin, arabic, text, flags=re.IGNORECASE)
     out = "".join(_UNSAFE_GLYPHS.get(ch, ch) for ch in text)
     return re.sub(r"\s{2,}", " ", out).strip()
 
@@ -137,7 +147,6 @@ def _background(seed: int, index: int) -> Image.Image:
     for y in range(H):
         t = y / max(H - 1, 1)
         d.line([(0, y), (W, y)], fill=tuple(int(top[i] * (1 - t) + bottom[i] * t) for i in range(3)))
-    # soft lamp glow
     ox, oy = rnd.randint(180, W - 180), rnd.randint(90, 260)
     rad = rnd.randint(140, 210)
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -146,7 +155,6 @@ def _background(seed: int, index: int) -> Image.Image:
         rr = rad * k / 2
         ld.ellipse([ox - rr, oy - rr, ox + rr, oy + rr], fill=glow + (12,))
     im = Image.alpha_composite(im.convert("RGBA"), layer.filter(ImageFilter.GaussianBlur(45)))
-    # vignette
     vig = Image.new("L", (W, H), 0)
     vd = ImageDraw.Draw(vig)
     vd.ellipse([-W * 0.25, -H * 0.35, W * 1.25, H * 1.35], fill=110)
@@ -154,6 +162,10 @@ def _background(seed: int, index: int) -> Image.Image:
     dark = Image.new("RGBA", (W, H), (0, 0, 0, 255))
     dark.putalpha(Image.eval(vig, lambda v: 255 - min(255, v + 60)))
     return Image.alpha_composite(im, dark).convert("RGB")
+
+
+def _font_at(size: int):
+    return ImageFont.truetype(FONT_PATH, size) if FONT_PATH else ImageFont.load_default()
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
@@ -168,6 +180,21 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
     if cur:
         lines.append(cur)
     return lines
+
+
+def _fit(text: str, sizes, max_w: int = MAX_W, max_h: int = MAX_H, spacing: float = 1.45):
+    """Largest size whose wrapped block still fits the safe area."""
+    for size in sizes:
+        font = _font_at(size)
+        lines = _wrap(text, font, max_w)
+        line_h = int(size * spacing)
+        if len(lines) * line_h <= max_h:
+            return font, lines, line_h
+    size = sizes[-1]
+    font = _font_at(size)
+    lines = _wrap(text, font, max_w)
+    line_h = int(size * spacing)
+    return font, lines[: max(1, max_h // line_h)], line_h
 
 
 YEAR_RE = re.compile(r"(١[٩٨]\d\d|٢\d\d\d|1[89]\d\d|20\d\d)")
@@ -195,51 +222,44 @@ def make_card(text: str, index: int, out_path: str, previous_style: str | None =
     draw = ImageDraw.Draw(im)
     accent = PALETTES[index % len(PALETTES)][2]
 
-    def font_at(size: int):
-        return ImageFont.truetype(FONT_PATH, size) if FONT_PATH else ImageFont.load_default()
-
     if style == "date":
         year = YEAR_RE.search(text).group(0)
         rest = _sanitize(text.replace(f"{year}،", " ").replace(f"{year},", " ")
                          .replace(year, " ")).strip(" ،")
-        big = font_at(150)
-        _draw_text(draw, (W // 2, H // 2 - 40), year, big, accent)
-        if rest:
-            small = font_at(46)
-            lines = _wrap(rest, small, int(W * 0.8))[:3]
-            for i, line in enumerate(lines):
-                _draw_text(draw, (W // 2, H // 2 + 110 + i * 62), line, small, (255, 255, 255))
+        big = _font_at(150)
+        cap_font, cap_lines, cap_h = _fit(rest, range(52, 28, -4), max_h=MAX_H - 210) if rest else (None, [], 0)
+        block_h = 150 + (len(cap_lines) * cap_h + 30 if cap_lines else 0)
+        y = TOP_PAD + (MAX_H - block_h) // 2
+        _draw_text(draw, (W // 2, y + 75), year, big, accent)
+        for i, line in enumerate(cap_lines):
+            _draw_text(draw, (W // 2, y + 170 + i * cap_h), line, cap_font, (255, 255, 255))
     elif style == "short":
-        big = font_at(84)
-        lines = _wrap(text, big, int(W * 0.84))[:4]
-        y0 = H // 2 - (len(lines) - 1) * 62
+        font, lines, line_h = _fit(text, range(96, 44, -8), max_w=int(W * 0.86))
+        y0 = TOP_PAD + (MAX_H - len(lines) * line_h) // 2 + line_h // 2
         for i, line in enumerate(lines):
-            _draw_text(draw, (W // 2, y0 + i * 124), line, big, (255, 255, 255),
+            _draw_text(draw, (W // 2, y0 + i * line_h), line, font, (255, 255, 255),
                        stroke_width=3, stroke_fill=(0, 0, 0))
     elif style == "question":
-        mid = font_at(64)
-        lines = _wrap(text, mid, int(W * 0.8))[:5]
-        y0 = H // 2 - (len(lines) - 1) * 48
+        font, lines, line_h = _fit(text, range(72, 36, -4), max_w=int(W * 0.84))
+        y0 = TOP_PAD + (MAX_H - len(lines) * line_h) // 2 + line_h // 2
         for i, line in enumerate(lines):
-            _draw_text(draw, (W // 2, y0 + i * 96), line, mid, accent,
+            _draw_text(draw, (W // 2, y0 + i * line_h), line, font, accent,
                        stroke_width=2, stroke_fill=(0, 0, 0))
     elif style == "lowside":
-        small = font_at(46)
-        lines = _wrap(text, small, int(W * 0.62))[:5]
-        y0 = int(H * 0.55)
+        font, lines, line_h = _fit(text, range(52, 30, -4), max_w=int(W * 0.60))
+        y_end = H - BOTTOM_PAD
+        y0 = y_end - len(lines) * line_h + line_h // 2
         for i, line in enumerate(lines):
-            _draw_text(draw, (W - 90, y0 + i * 66), line, small, (255, 255, 255), anchor="rm")
-        draw.line([(W - 90, y0 - 60), (W - 90, y0 + len(lines) * 66 - 20)], fill=accent, width=4)
+            _draw_text(draw, (W - 96, y0 + i * line_h), line, font, (255, 255, 255), anchor="rm")
+        draw.line([(W - 78, y0 - line_h // 2), (W - 78, y_end)], fill=accent, width=4)
     else:
-        mid = font_at(58 if len(text) <= 100 else 50)
-        lines = _wrap(text, mid, int(W * 0.82))[:5]
-        y0 = H // 2 - (len(lines) - 1) * 44
+        font, lines, line_h = _fit(text, range(64, 34, -4), max_w=int(W * 0.84))
+        y0 = TOP_PAD + (MAX_H - len(lines) * line_h) // 2 + line_h // 2
         for i, line in enumerate(lines):
-            _draw_text(draw, (W // 2, y0 + i * 88), line, mid, (255, 255, 255),
+            _draw_text(draw, (W // 2, y0 + i * line_h), line, font, (255, 255, 255),
                        stroke_width=2, stroke_fill=(0, 0, 0))
 
-    wm_font = font_at(26)
-    _draw_text(draw, (W - 46, H - 42), WATERMARK, wm_font, (255, 255, 255, 150), anchor="rd")
+    _draw_text(draw, (W - 46, H - 44), WATERMARK, _font_at(26), (255, 255, 255, 150), anchor="rd")
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     im.save(out_path, "PNG")
     return out_path
