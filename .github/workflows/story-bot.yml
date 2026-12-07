@@ -43,6 +43,11 @@ on:
         options:
           - "no"
           - "yes"
+      publish_slot:
+        description: "موعد النشر المجدول (مثال 2026-12-08T14:00:00+02:00) — سيبها فاضية للنشر الفوري"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
@@ -305,6 +310,7 @@ jobs:
           VOICE_REFERENCE_PATH: voice_reference.wav
           XTTS_LANGUAGE: ar
           PUBLISH_DELAY_MINUTES: '0'
+          PUBLISH_SLOT: ${{ inputs.publish_slot }}
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
           DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
