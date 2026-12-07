@@ -297,6 +297,13 @@ jobs:
           command -v ffprobe
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
+      - name: Verify narration audio matches the script (before any build)
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          NARRATION_AUDIO: ${{ inputs.narration_audio }}
+          EPISODE_NUMBER: ${{ inputs.episode_number || 'next' }}
+          SERIES_MANIFEST_PATH: content/series/real_stories.json
+        run: python verify_narration_audio.py
       - name: Build episode and publish automatically
         if: steps.preflight.outputs.ready == 'true'
         id: build_draft
