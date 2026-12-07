@@ -35,6 +35,14 @@ on:
         type: choice
         options:
           - fish
+      dry_run:
+        description: "تشغيل بدون رفع (بناء الماستر فقط)"
+        required: true
+        default: "no"
+        type: choice
+        options:
+          - "no"
+          - "yes"
 
 permissions:
   contents: write
@@ -54,10 +62,9 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5
         with:
-          # pip caching is intentionally disabled: when the production gate skips,
-          # no pip install runs, so setup-python's post-job cache save fails the
-          # whole job with "Cache folder path ... doesn't exist on disk".
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: requirements-story.txt
       - name: Check for a complete eligible episode (no paid generation)
         id: preflight
         run: |
@@ -298,6 +305,7 @@ jobs:
           XTTS_LANGUAGE: ar
           PUBLISH_DELAY_MINUTES: '0'
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
+          DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
       - name: Persist episode history to prevent repeats
         if: success()

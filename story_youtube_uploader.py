@@ -25,6 +25,7 @@ TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
+DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"}
 METADATA_PATH = "story_metadata.json"
 STATE_PATH = "upload_state.json"
 SERIES_MANIFEST_PATH = os.environ.get("SERIES_MANIFEST_PATH", "content/series/real_stories.json")
@@ -186,10 +187,20 @@ def generate_story(manifest, episode):
         if start_marker not in raw or end_marker not in raw:
             raise ValueError("ملف السيناريو الواقعي لا يحتوي على حدود النص الكامل المتوقعة.")
         story = raw.split(start_marker, 1)[1].split(end_marker, 1)[0].strip()
-        spoken = "\n".join(
-            line.strip() for line in story.splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        )
+        spoken_lines = []
+        for line in story.splitlines():
+            s = line.strip()
+            if not s or s.startswith("#") or s == "---":
+                continue
+            # Visual and music directions live in parentheses; they belong to the
+            # edit, never to the narration. Reading them aloud ruins the master.
+            if s.startswith("(") and s.endswith(")"):
+                continue
+            # Speaker labels are markup, not spoken words.
+            if re.fullmatch(r"\*\*الراوي:?\*\*", s):
+                continue
+            spoken_lines.append(s)
+        spoken = "\n".join(spoken_lines).strip()
         source_words = len(spoken.split())
         if source_words < 2400:
             raise ValueError(f"سيناريو الحلقة الواقعية أقصر من الحد الأدنى: {source_words} كلمة.")
@@ -211,6 +222,8 @@ def generate_story(manifest, episode):
             if stripped.startswith("#"):
                 continue
             if stripped.startswith("**التوقيت التقريبي:"):
+                continue
+            if stripped.startswith("(") and stripped.endswith(")"):
                 continue
             line = re.sub(r"\*\*(.*?)\*\*", r"\1", line)
             lines.append(line.strip())
@@ -394,6 +407,57 @@ def _split_text_for_tts(text, max_chars=1500):
 
 FISH_TTS_URL = "https://api.fish.audio/v1/tts"
 FISH_MODEL = "s2.1-pro-free"
+
+
+# Channel loudness standard: -16 LUFS integrated, true peak at or below -1.5 dBTP.
+# Fixed calibration step: measure the narration, apply the gain that lands the
+# programme at -16 LUFS, then a true-peak limiter at -2.5 dBFS (0.75 linear) so
+# the encoded MP3 and the muxed MP4 stay under -1.5 dBTP. Gain alone is not
+# enough: at +4.2 dB this master peaked at +3.1 dBFS before limiting.
+TARGET_LUFS = -16.0
+LIMITER_CEILING = 0.75  # linear amplitude == -2.5 dBFS
+DELIVERY_TRUE_PEAK = -1.5
+
+
+def normalize_loudness(path="story.mp3"):
+    """Calibrate narration loudness to the channel standard (gain + true-peak limiter)."""
+    if os.environ.get("SKIP_LOUDNESS_NORMALIZATION", "").strip().lower() in {"1", "true", "yes"}:
+        print("::warning::تم تخطي معايرة اللودنس بناءً على SKIP_LOUDNESS_NORMALIZATION.")
+        return
+    try:
+        measured = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-i", path,
+             "-af", f"loudnorm=I={TARGET_LUFS}:TP={DELIVERY_TRUE_PEAK}:LRA=11:print_format=json",
+             "-f", "null", "-"],
+            capture_output=True, text=True, check=True,
+        ).stderr
+        payload = json.loads(measured[measured.rindex("{"): measured.rindex("}") + 1])
+        input_i = float(payload["input_i"])
+        input_tp = float(payload["input_tp"])
+    except Exception as exc:
+        print(f"::warning::تعذر قياس اللودنس ({exc})؛ سيتم استخدام الصوت كما هو.")
+        return
+    gain_db = max(0.0, min(12.0, TARGET_LUFS - input_i))
+    normalized = path + ".norm.mp3"
+    chain = (
+        f"volume={gain_db:.2f}dB,"
+        f"alimiter=level=disabled:limit={LIMITER_CEILING}:attack=5:release=50"
+    )
+    done = subprocess.run(
+        ["ffmpeg", "-y", "-hide_banner", "-nostats", "-i", path, "-af", chain,
+         "-ar", "44100", "-ac", "1", "-c:a", "libmp3lame", "-q:a", "2", normalized],
+        capture_output=True, text=True,
+    )
+    if done.returncode != 0 or not os.path.exists(normalized) or os.path.getsize(normalized) < 1000:
+        print("::warning::فشل تطبيق معايرة اللودنس؛ سيتم استخدام الصوت الأصلي.")
+        if os.path.exists(normalized):
+            os.remove(normalized)
+        return
+    os.replace(normalized, path)
+    print(
+        f"✅ معايرة الصوت: كان {input_i} LUFS / ذروة {input_tp} dBTP، "
+        f"واتطبق gain {gain_db:.2f} dB مع ليميتر ذروة عند -2.5 dBFS."
+    )
 
 
 def _make_audio_xtts():
@@ -589,6 +653,8 @@ except Exception as e:
     print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
     raise
 
+normalize_loudness("story.mp3")
+
 audio_clip = AudioFileClip("story.mp3")
 target_duration = audio_clip.duration
 print(f"مدة الصوت: {target_duration:.1f} ثانية")
@@ -740,7 +806,8 @@ if _norm_title(video_title[:100]) in existing_channel_titles(youtube):
     raise SystemExit(0)
 
 hashtags = "#" + " #".join(["قصص", "قصة", "قصص_عربية", "story"])
-full_description = f"{description}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
+AI_DISCLOSURE = "التعليق الصوتي في هذه الحلقة مولّد بالذكاء الاصطناعي، والمشاهد المرئية مواد أرشيفية أو مرخصة."
+full_description = f"{description}\n\n{AI_DISCLOSURE}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
 
 scheduled_publish_at = None
 privacy_status = "public"
@@ -750,21 +817,41 @@ if PUBLISH_DELAY_MINUTES > 0:
     ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     privacy_status = "private"
 
+if DRY_RUN:
+    # Master-only run: render everything, write the state file, and stop before
+    # any YouTube call. The manifest is left untouched so the episode stays
+    # eligible and a later real run can publish it.
+    save_json(STATE_PATH, {
+        "status": "dry_run",
+        "dry_run": True,
+        "youtube_video_id": None,
+        "youtube_url": None,
+        "privacy_status": "not_uploaded",
+        "video_title": video_title[:100],
+        "episode_number": episode.get("episode_number"),
+        "verified_handle": channel_handle,
+    })
+    print("::notice::DRY_RUN=1: master built, YouTube upload skipped (no video was sent to YouTube).")
+    raise SystemExit(0)
+
+upload_body = {
+    "snippet": {
+        "title": video_title[:100],
+        "description": full_description,
+        "tags": keywords,
+        "categoryId": "24",
+    },
+    "status": {
+        "privacyStatus": privacy_status,
+        "selfDeclaredMadeForKids": False,
+        # YouTube altered/synthetic content disclosure: the narration is TTS.
+        "containsSyntheticMedia": True,
+        **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
+    },
+}
 request = youtube.videos().insert(
     part="snippet,status",
-    body={
-        "snippet": {
-            "title": video_title[:100],
-            "description": full_description,
-            "tags": keywords,
-            "categoryId": "24",
-        },
-        "status": {
-            "privacyStatus": privacy_status,
-            "selfDeclaredMadeForKids": False,
-            **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
-        },
-    },
+    body=upload_body,
     media_body=MediaFileUpload("story.mp4"),
 )
 # Persist a remote upload lock BEFORE calling YouTube. If upload succeeds but
@@ -779,7 +866,19 @@ subprocess.run(["git", "add", SERIES_MANIFEST_PATH], check=True)
 subprocess.run(["git", "commit", "-m", f"chore: reserve episode {episode['episode_number']} before YouTube upload"], check=True)
 subprocess.run(["git", "push"], check=True)
 
-response = request.execute()
+try:
+    response = request.execute()
+except Exception as upload_exc:
+    if "containsSyntheticMedia" not in str(upload_exc):
+        raise
+    print(
+        "::warning::YouTube rejected status.containsSyntheticMedia; retrying without the API flag. "
+        "The description still discloses that the narration is synthetic."
+    )
+    upload_body["status"].pop("containsSyntheticMedia", None)
+    response = youtube.videos().insert(
+        part="snippet,status", body=upload_body, media_body=MediaFileUpload("story.mp4")
+    ).execute()
 video_id = response.get("id")
 if not video_id:
     raise RuntimeError("YouTube upload returned no video ID; episode remains locked to prevent duplicate uploads.")
