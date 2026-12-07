@@ -314,16 +314,51 @@ jobs:
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
           DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
-      - name: Dry-run review assets (96k mp3 + 12-frame contact sheet)
+      - name: Dry-run review assets (96k mp3 + contact sheet + master key frames)
         if: ${{ inputs.dry_run == 'yes' }}
         run: |
           ffmpeg -y -i story.mp3 -b:a 96k story_review.mp3
           ffmpeg -y -i story.mp4 -vf "fps=1/90,scale=480:-1,tile=4x3" -frames:v 1 story_frames.png
-          ls -l story_review.mp3 story_frames.png
+          python3 - <<'PY'
+          import subprocess
+          from PIL import Image, ImageDraw, ImageFont
+          dur = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                               "format=duration", "-of", "default=nw=1:nk=1",
+                                               "story.mp4"]).decode().strip())
+          times = [1.0, dur / 2, dur - 35, dur - 26, dur - 17, dur - 1.0, dur * 0.63]
+          labels = ["first", "mid", "last4 1/4", "last4 2/4", "last4 3/4", "last4 4/4", "random"]
+          files = []
+          for k, t in enumerate(times):
+              t = max(0.0, min(t, dur - 0.1))
+              out = "kf_%d.png" % k
+              subprocess.check_call(["ffmpeg", "-y", "-loglevel", "error", "-ss", "%.2f" % t,
+                                     "-i", "story.mp4", "-frames:v", "1", "-vf", "scale=640:-2", out])
+              files.append((out, t))
+          print("key frames:", [(round(t, 1), l) for (_, t), l in zip(files, labels)])
+          try:
+              font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 34)
+          except Exception:
+              font = ImageFont.load_default()
+          tiles = [Image.open(f).convert("RGB") for f, _ in files]
+          w, h = tiles[0].size
+          cols, rows, pad, lab = 4, 2, 10, 34
+          sheet = Image.new("RGB", (cols * w + pad * (cols + 1), rows * (h + lab) + pad * (rows + 1)), (0, 0, 0))
+          dr = ImageDraw.Draw(sheet)
+          for k, im in enumerate(tiles):
+              c, r = k % cols, k // cols
+              x = pad + c * (w + pad)
+              y = pad + r * (h + lab + pad)
+              sheet.paste(im, (x, y))
+              dr.text((x + 4, y + h + 6), "%d. %s  t=%.0fs" % (k + 1, labels[k], files[k][1]),
+                      fill=(255, 255, 255), font=font)
+          sheet.save("story_key_frames.png")
+          print("wrote story_key_frames.png", sheet.size)
+          PY
+          ls -l story_review.mp3 story_frames.png story_key_frames.png
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f story_review.mp3 story_frames.png
-          git commit -m "chore: dry-run review assets (96k mp3 + contact sheet)"
+          git add -f story_review.mp3 story_frames.png story_key_frames.png
+          git commit -m "chore: dry-run review assets (96k mp3 + contact sheet + key frames)"
           git push origin HEAD
 
       - name: Persist episode history to prevent repeats
