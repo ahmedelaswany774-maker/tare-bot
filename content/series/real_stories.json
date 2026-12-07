@@ -72,7 +72,7 @@
       ],
       "script_path": "content/drafts/verified_real/episode-66.md",
       "draft_status": "owner_and_salah_approved_pending_render",
-      "draft_word_count": 1379
+      "draft_word_count": 1387
     },
     {
       "episode_id": "social-67-story-67",
@@ -137,7 +137,7 @@
       ],
       "script_path": "content/drafts/verified_real/episode-67.md",
       "draft_status": "owner_and_salah_approved_pending_render",
-      "draft_word_count": 1379
+      "draft_word_count": 1318
     },
     {
       "episode_id": "social-09",
@@ -1777,6 +1777,11 @@
           "title": "زينب عبد الغفار.. اختارت الحفاظ على علاقة الأب بأبنائه",
           "publisher": "بوابة الأهرام",
           "url": "https://gate.ahram.org.eg/News/4747578.aspx"
+        },
+        {
+          "title": "زينب الأم المثالية بالفيوم: أمنيتى أداء فريضة الحج",
+          "publisher": "الوفد",
+          "url": "https://www.alwafd.news/5309888"
         }
       ],
       "published": true,
@@ -2154,4 +2159,4 @@
     "requested_at": "2026-11-07",
     "publishing": false
   }
-}
+    }
