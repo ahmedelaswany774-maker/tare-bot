@@ -10,6 +10,7 @@ import requests
 import traceback
 from datetime import datetime, timedelta, timezone
 import edge_tts
+from story_pacing import plan_chunks, episode_wpm, WPM_MIN, WPM_MAX
 from moviepy import VideoFileClip, ImageClip, concatenate_videoclips, AudioFileClip
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
@@ -23,6 +24,8 @@ PEXELS_KEY = os.environ["PEXELS_API_KEY"]
 FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
 FISH_VOICE_ID = os.environ.get("FISH_VOICE_ID", "")
 TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
+# Narration pacing: variable rate on purpose, never one fixed speed.
+STORY_PACING = os.environ.get("STORY_PACING", "on").strip().lower() not in {"0", "off", "no", "false"}
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
@@ -504,6 +507,23 @@ def _make_audio_xtts():
     os.remove(list_path)
 
 
+def _fish_post(payload):
+    """One Fish Audio TTS call. Falls back to the plain payload when the service
+    rejects the prosody block, so a pacing failure can never kill a render."""
+    headers = {
+        "Authorization": f"Bearer {FISH_API_KEY}",
+        "Content-Type": "application/json",
+        "model": FISH_MODEL,
+    }
+    resp = requests.post(FISH_TTS_URL, headers=headers, json=payload, timeout=180)
+    if resp.status_code >= 400 and "prosody" in payload:
+        print(f"::warning::Fish رفض إعداد السرعة ({resp.status_code})؛ الجزء ده هيتولد بالسرعة الطبيعية.")
+        payload = {k: v for k, v in payload.items() if k != "prosody"}
+        resp = requests.post(FISH_TTS_URL, headers=headers, json=payload, timeout=180)
+    resp.raise_for_status()
+    return resp.content
+
+
 def _make_audio_fish():
     """Generate story.mp3 using Fish Audio REST API (voice cloning via
     reference_id = صوتك المستنسخ). Splits long text into chunks (API length
@@ -514,47 +534,81 @@ def _make_audio_fish():
     if not FISH_VOICE_ID:
         raise RuntimeError("FISH_VOICE_ID غير موجود")
 
-    headers = {
-        "Authorization": f"Bearer {FISH_API_KEY}",
-        "Content-Type": "application/json",
-        "model": FISH_MODEL,
-    }
-
-    chunks = _split_text_for_tts(story_text)
-    print(f"🐟 توليد الصوت عبر Fish Audio ({len(chunks)} جزء)...")
+    _ep = globals().get("episode") or {}
+    try:
+        _num = int(_ep.get("episode_number", 0) or 0)
+    except Exception:
+        _num = 0
+    # Pacing is the standard from episode 60 on; earlier episodes keep their
+    # approved single-rate narration.
+    _pacing = STORY_PACING and (_ep.get("pacing") == "on" or _num >= 60)
+    if not _pacing:
+        print(f"ℹ️ إيقاع ثابت لهذه الحلقة (رقم {_num}): الصوت المعتمد متغيّرش.")
+    chunks = plan_chunks(story_text) if _pacing else [
+        {"text": c, "speed": 1.0, "pause_before": 0.0, "wpm": 150}
+        for c in _split_text_for_tts(story_text)
+    ]
+    print(f"🐟 توليد الصوت عبر Fish Audio ({len(chunks)} جزء، إيقاع متغير: {_pacing})...")
 
     chunk_files = []
     for i, chunk in enumerate(chunks):
         payload = {
-            "text": chunk,
+            "text": chunk["text"],
             "reference_id": FISH_VOICE_ID,
             "format": "mp3",
         }
-        resp = requests.post(FISH_TTS_URL, headers=headers, json=payload, timeout=120)
-        resp.raise_for_status()
-
+        if _pacing and abs(chunk.get("speed", 1.0) - 1.0) > 0.01:
+            payload["prosody"] = {"speed": chunk["speed"]}
+        content = _fish_post(payload)
         chunk_path = f"fish_chunk_{i:03d}.mp3"
         with open(chunk_path, "wb") as f:
-            f.write(resp.content)
-        chunk_files.append(chunk_path)
-        print(f"   ✅ جزء {i + 1}/{len(chunks)}")
+            f.write(content)
+        chunk_files.append((chunk_path, chunk.get("pause_before", 0.0)))
+        print(f"   ✅ جزء {i + 1}/{len(chunks)} (سرعة {chunk.get('speed', 1.0)})")
 
-    if len(chunk_files) == 1:
-        os.replace(chunk_files[0], "story.mp3")
-        return
+    pause_files = {}
+    for _, pause in chunk_files:
+        if pause and pause not in pause_files:
+            spath = f"silence_{int(pause * 1000)}.mp3"
+            subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-nostats", "-f", "lavfi",
+                 "-i", "anullsrc=r=44100:cl=mono", "-t", str(pause),
+                 "-c:a", "libmp3lame", "-q:a", "4", spath],
+                check=True, capture_output=True,
+            )
+            pause_files[pause] = spath
 
     list_path = "fish_chunks.txt"
     with open(list_path, "w", encoding="utf-8") as f:
-        for cf in chunk_files:
-            f.write(f"file '{cf}'\n")
+        for cpath, pause in chunk_files:
+            if pause:
+                f.write(f"file '{pause_files[pause]}'\n")
+            f.write(f"file '{cpath}'\n")
     subprocess.run(
-        ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
-         "-c", "copy", "story.mp3"],
+        ["ffmpeg", "-y", "-hide_banner", "-nostats", "-f", "concat", "-safe", "0",
+         "-i", list_path, "-ar", "44100", "-ac", "1",
+         "-c:a", "libmp3lame", "-q:a", "2", "story.mp3"],
         check=True, capture_output=True,
     )
-    for cf in chunk_files:
-        os.remove(cf)
+    for cpath, _ in chunk_files:
+        os.remove(cpath)
+    for spath in pause_files.values():
+        os.remove(spath)
     os.remove(list_path)
+
+    try:
+        probed = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", "story.mp3"],
+            capture_output=True, text=True, check=True,
+        )
+        seconds = float(probed.stdout.strip())
+        rate = episode_wpm(story_text, seconds)
+        print(f"⏱️ الإيقاع: {rate} كلمة/دقيقة (المدى المطلوب {WPM_MIN}-{WPM_MAX})")
+        if not (WPM_MIN <= rate <= WPM_MAX):
+            print(f"::warning::معدل الكلام {rate} كلمة/دقيقة برّه المدى {WPM_MIN}-{WPM_MAX}.")
+    except Exception as exc:
+        print(f"::warning::تعذر قياس معدل الكلام: {exc}")
 
 
 def _split_edge_text(text, max_chars=1800):
