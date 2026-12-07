@@ -142,8 +142,23 @@ def transcribe(path: Path) -> str:
     except Exception as exc:  # noqa: BLE001
         fail(f"فحص التغطية محتاج faster-whisper وهو مش متاح ({exc}). الفحص بيفشل بدل ما يعدّي من غير تحقق.")
     model = WhisperModel(ASR_MODEL, device="cpu", compute_type="int8")
-    segments, _ = model.transcribe(str(path), language="ar", beam_size=5)
-    return " ".join(segment.text for segment in segments)
+    segments, _ = model.transcribe(str(path), language="ar", beam_size=5,
+                                   word_timestamps=True)
+    words, texts = [], []
+    for segment in segments:
+        texts.append(segment.text)
+        for word in (segment.words or []):
+            words.append({"w": word.word.strip(),
+                          "start": round(word.start, 2),
+                          "end": round(word.end, 2)})
+    # الكروت بتاخد وقتها من الكلام نفسه، فبنحفظ توقيت كل كلمة للرندر.
+    words_path = Path(os.environ.get("NARRATION_WORDS_PATH", "narration_words.json"))
+    try:
+        words_path.write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+        print(f"توقيت الكلمات اتحفظ في {words_path} ({len(words)} كلمة)", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️ مش قادر أحفظ توقيت الكلمات: {exc}", flush=True)
+    return " ".join(texts)
 
 
 def main() -> None:
