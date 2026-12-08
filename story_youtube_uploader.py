@@ -658,7 +658,9 @@ normalize_loudness("story.mp3")
 audio_clip = AudioFileClip("story.mp3")
 target_duration = audio_clip.duration
 print(f"مدة الصوت: {target_duration:.1f} ثانية")
-MIN_SCENE_SECONDS = 15          # مشهد كل 15 ثانية على الأقل
+# الرقم ده بيحدد أقل عدد مشاهد (المدة ÷ 15)، مش طول المشهد الواحد.
+# يعني متوسط المشهد <= 15 ث: 53 مشهد × 8 ث في 7 دقايق مسموح ومقصود.
+MIN_SCENE_SECONDS = 15
 MAX_EPISODE_SECONDS = 8 * 60    # قرار 8 ديسمبر: الحلقة 6-8 دقايق
 
 
@@ -728,6 +730,7 @@ if len(clip_files) < need:
         "مش هنعيد استخدام نفس المقطع."
     )
 
+scene_lengths = None
 video_clips_paths = clip_files
 
 try:
@@ -745,6 +748,7 @@ except Exception as e:
 if not kaggle_success:
     print("↩️ هنكمل الرندر محليًا (Kaggle مش متاح أو فشل)...")
     video_clips = [VideoFileClip(f).resized(width=1280) for f in clip_files]
+    scene_lengths = [c.duration for c in video_clips]
     final_video = concatenate_videoclips(video_clips, method="chain")
 
     if final_video.duration < target_duration * 0.98:
@@ -805,7 +809,89 @@ def assert_scenes_change(video_path, at=(0.02, 0.5, 0.98), tol=6):
         )
 
 
+# ---------------------------------------------------------------------------
+# بوابة 3: مفيش مشهد بيعيد مشهد قبله في نص الحلقة
+# ---------------------------------------------------------------------------
+SCENE_FRAMES_PER_SCENE = 4      # 4 فريمات من كل مشهد، مش كل فريم
+SCENE_HASH_TOL = 2              # اختلاف بصمة 16×16 (من 256)
+SCENE_RGB_TOL = 3               # متوسط فرق اللون على 8×8 (من 255)
+SCENE_MIN_MATCHING_FRAMES = 3   # مشهد يتحسب مكرر لو 3 مقارنات على الأقل طابقت
+
+
+def assert_scenes_distinct(video_path, scene_lengths=None, scene_count=None,
+                           frames_per_scene=SCENE_FRAMES_PER_SCENE,
+                           hash_tol=SCENE_HASH_TOL, rgb_tol=SCENE_RGB_TOL,
+                           min_matching_frames=SCENE_MIN_MATCHING_FRAMES):
+    """يرفض الفيديو لو مشهد جوّاه بيعيد مشهد قبله.
+
+    assert_scenes_change بتاخد 3 فريمات من طول الفيديو، فبتقفل الصورة
+    الساكنة بس؛ مشهد متكرر في النص بيعدي منها (اتقاس فعليًا). دي بتاخد
+    كام فريم من كل مشهد وتقارن كل مشهد بالمشاهد اللي قبله بس.
+
+    البصمة اتنين مع بعض: توزيع السطوع 16×16، ولون 8×8. الاتنين مع بعض
+    عشان البصمة لوحدها مش بتفرّق بين مشهدين سادة مختلفين في اللون.
+    التسامح ضيّق بالقصد: المشهد المكرر فعلًا (نفس المقطع اتنزّل مرتين)
+    بيطلع بصمة متطابقة تقريبًا (اختلاف 0-1).
+    """
+    import io
+    import subprocess
+    from PIL import Image
+
+    probe = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "json", video_path],
+        capture_output=True, text=True, check=True).stdout)
+    dur = float(probe["format"]["duration"])
+
+    if not scene_lengths:
+        n = max(1, int(scene_count or required_scenes(dur)))
+        scene_lengths = [dur / n] * n
+
+    def sig(t):
+        png = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", video_path,
+             "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+            capture_output=True, check=True).stdout
+        im = Image.open(io.BytesIO(png))
+        grey = im.convert("L").resize((16, 16))
+        px = list(grey.getdata())
+        avg = sum(px) / len(px)
+        ahash = "".join("1" if p > avg else "0" for p in px)
+        rgb = list(im.convert("RGB").resize((8, 8)).getdata())
+        return ahash, rgb
+
+    def same(a, b):
+        ham = sum(1 for x, y in zip(a[0], b[0]) if x != y)
+        if ham > hash_tol:
+            return False
+        diff = sum(abs(p - q) for pa, pb in zip(a[1], b[1]) for p, q in zip(pa, pb)) / 192.0
+        return diff <= rgb_tol
+
+    scenes, cursor = [], 0.0
+    for length in scene_lengths:
+        if cursor >= dur - 0.05:
+            break
+        end = min(cursor + length, dur)
+        span = max(0.1, end - cursor)
+        ts = [cursor + span * (k + 1) / (frames_per_scene + 1) for k in range(frames_per_scene)]
+        scenes.append([sig(t) for t in ts])
+        cursor = end
+
+    total = frames_per_scene * frames_per_scene
+    for i in range(1, len(scenes)):
+        for j in range(i):
+            matched = sum(1 for a in scenes[i] for b in scenes[j] if same(a, b))
+            if matched >= min_matching_frames:
+                raise SystemExit(
+                    f"المشهد {i + 1} بيعيد المشهد {j + 1} "
+                    f"({matched} من {total} مقارنة فريمات). مش هينشر."
+                )
+
+    print(f"المشاهد مختلفة: {len(scenes)} مشهد، مفيش تكرار.")
+
+
 assert_scenes_change("story.mp4")
+assert_scenes_distinct("story.mp4", scene_lengths=scene_lengths, scene_count=len(clip_files))
 
 save_json(
     STATE_PATH,
