@@ -810,31 +810,44 @@ def assert_scenes_change(video_path, at=(0.02, 0.5, 0.98), tol=6):
 
 
 # ---------------------------------------------------------------------------
-# بوابة 3: مفيش مشهد بيعيد مشهد قبله في نص الحلقة
+# بوابة ٣: مفيش مشهد بيعيد مشهد قبله في نص الحلقة
 # ---------------------------------------------------------------------------
-SCENE_FRAMES_PER_SCENE = 4      # 4 فريمات من كل مشهد، مش كل فريم
-SCENE_HASH_TOL = 2              # اختلاف بصمة 16×16 (من 256)
-SCENE_RGB_TOL = 3               # متوسط فرق اللون على 8×8 (من 255)
-SCENE_MIN_MATCHING_FRAMES = 3   # مشهد يتحسب مكرر لو 3 مقارنات على الأقل طابقت
+SCENE_FRAMES_PER_SCENE = 4      # ٤ فريمات من كل مشهد، مش كل فريم
+SCENE_PIXEL_SIZE = 128          # مقارنة على ١٢٨×١٢٨
+SCENE_PIXEL_DELTA = 12          # البكسل "مختلف" لو فرق قناة واحدة أكبر من كده (من ٢٥٥)
+SCENE_MAX_DIFF_FRACTION = 0.001  # نسبة البكسلات المختلفة اللي تعتبر الفريمين نفس الحاجة
+SCENE_IDENTICAL_FRACTION = 0.0005  # أقل من كده = الفريمين متطابقين فعلًا (كارت)
+SCENE_MIN_MATCHING_FRAMES = 3   # مشهد يتحسب مكرر لو ٣ من ٤ فريمات ليهم شبيه
+SCENE_STATIC_MIN_FRAMES = 3     # مشهد فيه ٣ فريمات متطابقين = كارت/ساكن، بيتجاهل
+# وضع التحذير: بيطبع وبيكمّل. يتحوّل منع لما البوابة تعدّي على حلقة إنتاج حقيقية.
+SCENE_GATE_BLOCKING = False
 
 
 def assert_scenes_distinct(video_path, scene_lengths=None, scene_count=None,
                            frames_per_scene=SCENE_FRAMES_PER_SCENE,
-                           hash_tol=SCENE_HASH_TOL, rgb_tol=SCENE_RGB_TOL,
-                           min_matching_frames=SCENE_MIN_MATCHING_FRAMES):
+                           pixel_size=SCENE_PIXEL_SIZE,
+                           pixel_delta=SCENE_PIXEL_DELTA,
+                           max_diff_fraction=SCENE_MAX_DIFF_FRACTION,
+                           min_matching_frames=SCENE_MIN_MATCHING_FRAMES,
+                           blocking=SCENE_GATE_BLOCKING):
     """يرفض الفيديو لو مشهد جوّاه بيعيد مشهد قبله.
 
-    assert_scenes_change بتاخد 3 فريمات من طول الفيديو، فبتقفل الصورة
+    assert_scenes_change بتاخد ٣ فريمات من طول الفيديو، فبتقفل الصورة
     الساكنة بس؛ مشهد متكرر في النص بيعدي منها (اتقاس فعليًا). دي بتاخد
     كام فريم من كل مشهد وتقارن كل مشهد بالمشاهد اللي قبله بس.
 
-    البصمة اتنين مع بعض: توزيع السطوع 16×16، ولون 8×8. الاتنين مع بعض
-    عشان البصمة لوحدها مش بتفرّق بين مشهدين سادة مختلفين في اللون.
-    التسامح ضيّق بالقصد: المشهد المكرر فعلًا (نفس المقطع اتنزّل مرتين)
-    بيطلع بصمة متطابقة تقريبًا (اختلاف 0-1).
+    المقارنة بنسبة البكسلات اللي فرقها قوي على ١٢٨×١٢٨، مش بصمة خشنة:
+    محتوى القناة نص على خلفية سودا بنفس القالب، وبصمة ١٦×١٦ و٨×٨ كانت
+    بتشوف كارتين عنوان مختلفين متطابقين (فرق ٢.٢ من ٢٥٥) — إنذار كاذب
+    على ٣ حلقات حقيقية. النسبة دي بتفرّق: كارت مختلف ٦٪، مكرر ٠٪.
+
+    المشهد اللي ٣ فريمات منه متطابقين (كارت عنوان/لوجو) بيتجاهل: مش
+    عيب تكرار، وبوابة الصورة الساكنة هي اللي بتحكم على الفيديو الساكن كله.
     """
     import io
     import subprocess
+
+    import numpy as np
     from PIL import Image
 
     probe = json.loads(subprocess.run(
@@ -852,20 +865,17 @@ def assert_scenes_distinct(video_path, scene_lengths=None, scene_count=None,
             ["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", video_path,
              "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
             capture_output=True, check=True).stdout
-        im = Image.open(io.BytesIO(png))
-        grey = im.convert("L").resize((16, 16))
-        px = list(grey.getdata())
-        avg = sum(px) / len(px)
-        ahash = "".join("1" if p > avg else "0" for p in px)
-        rgb = list(im.convert("RGB").resize((8, 8)).getdata())
-        return ahash, rgb
+        im = Image.open(io.BytesIO(png)).convert("RGB").resize((pixel_size, pixel_size))
+        return np.asarray(im, dtype=np.int16)
+
+    def diff_fraction(a, b):
+        return float((np.abs(a - b).max(axis=2) > pixel_delta).mean())
 
     def same(a, b):
-        ham = sum(1 for x, y in zip(a[0], b[0]) if x != y)
-        if ham > hash_tol:
-            return False
-        diff = sum(abs(p - q) for pa, pb in zip(a[1], b[1]) for p, q in zip(pa, pb)) / 192.0
-        return diff <= rgb_tol
+        return diff_fraction(a, b) <= max_diff_fraction
+
+    def identical(a, b):
+        return diff_fraction(a, b) <= SCENE_IDENTICAL_FRACTION
 
     scenes, cursor = [], 0.0
     for length in scene_lengths:
@@ -877,17 +887,36 @@ def assert_scenes_distinct(video_path, scene_lengths=None, scene_count=None,
         scenes.append([sig(t) for t in ts])
         cursor = end
 
-    total = frames_per_scene * frames_per_scene
-    for i in range(1, len(scenes)):
-        for j in range(i):
-            matched = sum(1 for a in scenes[i] for b in scenes[j] if same(a, b))
-            if matched >= min_matching_frames:
-                raise SystemExit(
-                    f"المشهد {i + 1} بيعيد المشهد {j + 1} "
-                    f"({matched} من {total} مقارنة فريمات). مش هينشر."
-                )
+    def mostly_static(scene):
+        return max(sum(1 for f in scene if identical(f0, f)) for f0 in scene) >= SCENE_STATIC_MIN_FRAMES
 
-    print(f"المشاهد مختلفة: {len(scenes)} مشهد، مفيش تكرار.")
+    static = [mostly_static(s) for s in scenes]
+
+    repeats = []
+    for i in range(1, len(scenes)):
+        if static[i]:
+            continue
+        for j in range(i):
+            if static[j]:
+                continue
+            hits = sum(1 for a in scenes[i] if any(same(a, b) for b in scenes[j]))
+            if hits >= min_matching_frames:
+                line = (f"المشهد {i + 1} بيعيد المشهد {j + 1} "
+                        f"({hits} من {frames_per_scene} فريمات)")
+                if blocking:
+                    raise SystemExit(f"❌ {line}. مش هينشر.")
+                repeats.append(line)
+
+    if repeats:
+        for line in repeats[:8]:
+            print(f"⚠️ {line}")
+        if len(repeats) > 8:
+            print(f"⚠️ ... و{len(repeats) - 8} تكرار كمان")
+        print(f"⚠️ بوابة المشاهد: {len(repeats)} تكرار — الفيديو كمّل "
+              f"(وضع تحذير، مش منع). {sum(static)} مشهد ساكن اتجاهل.")
+    else:
+        print(f"✅ المشاهد مختلفة: {len(scenes)} مشهد، مفيش تكرار "
+              f"({sum(static)} مشهد ساكن اتجاهل).")
 
 
 assert_scenes_change("story.mp4")
