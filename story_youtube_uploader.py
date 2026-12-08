@@ -658,50 +658,75 @@ normalize_loudness("story.mp3")
 audio_clip = AudioFileClip("story.mp3")
 target_duration = audio_clip.duration
 print(f"مدة الصوت: {target_duration:.1f} ثانية")
-# [produce-episode] Continue rendering with the actual generated audio duration.
-print("تم تجاوز فحص الحد الأدنى والأقصى لمدة الحلقة؛ سيتم متابعة الرندر بالمدة الصوتية الفعلية.")
+MIN_SCENE_SECONDS = 15          # مشهد كل 15 ثانية على الأقل
+MAX_EPISODE_SECONDS = 8 * 60    # قرار 8 ديسمبر: الحلقة 6-8 دقايق
+
+
+def required_scenes(duration, per_scene=MIN_SCENE_SECONDS):
+    return max(1, math.ceil(duration / per_scene))
 
 
 def fetch_pexels_clips(keywords, need_duration):
+    """ينزّل مقاطع مختلفة فعلاً: مفيش تكرار لنفس الفيديو، وصفحات متعددة."""
     headers = {"Authorization": PEXELS_KEY}
-    clips = []
-    total = 0.0
-    attempt = 0
-    max_attempts = len(keywords) * 30
-    while total < need_duration and attempt < max_attempts:
-        kw = keywords[attempt % len(keywords)]
-        attempt += 1
-        try:
-            resp = requests.get(
-                "https://api.pexels.com/videos/search",
-                headers=headers,
-                params={"query": kw, "orientation": "landscape", "per_page": 15, "size": "medium"},
-                timeout=30,
-            )
-            resp.raise_for_status()
-            videos = resp.json().get("videos", [])
-            if not videos:
+    clips, seen, total = [], set(), 0.0
+    need = required_scenes(need_duration)
+    for page in (1, 2, 3, 4, 5):
+        for kw in keywords:
+            if len(clips) >= need and total >= need_duration:
+                return clips
+            try:
+                resp = requests.get(
+                    "https://api.pexels.com/videos/search",
+                    headers=headers,
+                    params={"query": kw, "orientation": "landscape",
+                            "per_page": 80, "page": page, "size": "medium"},
+                    timeout=30,
+                )
+                resp.raise_for_status()
+                for video in resp.json().get("videos", []):
+                    if video["id"] in seen:
+                        continue
+                    files = [f for f in video["video_files"] if f.get("width")]
+                    if not files:
+                        continue
+                    files.sort(key=lambda f: f["width"])
+                    chosen = next((f for f in files if 480 <= f["width"] <= 1080), files[-1])
+                    fname = f"clip_{len(clips):03d}.mp4"
+                    with open(fname, "wb") as f:
+                        f.write(requests.get(chosen["link"], timeout=60).content)
+                    c = VideoFileClip(fname)
+                    if c.duration < 2.0:
+                        c.close()
+                        os.remove(fname)
+                        continue
+                    total += c.duration
+                    c.close()
+                    clips.append(fname)
+                    seen.add(video["id"])
+                    if len(clips) >= need and total >= need_duration:
+                        return clips
+            except Exception as e:
+                print(f"تخطي ({kw}, صفحة {page}) بسبب: {e}")
                 continue
-            video = videos[attempt % len(videos)]
-            files = [f for f in video["video_files"] if f.get("width")]
-            files.sort(key=lambda f: f["width"])
-            chosen = next((f for f in files if 480 <= f["width"] <= 1080), files[-1])
-            fname = f"clip_{len(clips)}.mp4"
-            r = requests.get(chosen["link"], timeout=60)
-            with open(fname, "wb") as f:
-                f.write(r.content)
-            c = VideoFileClip(fname)
-            total += c.duration
-            c.close()
-            clips.append(fname)
-        except Exception as e:
-            print(f"تخطي مقطع بسبب: {e}")
-            continue
     return clips
 
 
 clip_files = fetch_pexels_clips(keywords, target_duration)
-print(f"تم تحميل {len(clip_files)} مقطع فيديو")
+need = required_scenes(target_duration)
+print(f"تم تحميل {len(clip_files)} مقطع مختلف (المطلوب {need})")
+
+if target_duration > MAX_EPISODE_SECONDS:
+    raise SystemExit(
+        f"❌ الحلقة {target_duration / 60:.1f} دقيقة والحد الأقصى "
+        f"{MAX_EPISODE_SECONDS / 60:.0f} دقيقة. قصّر النص قبل الرندر."
+    )
+
+if len(clip_files) < need:
+    raise SystemExit(
+        f"❌ مشاهد كافية مش متاحة: {len(clip_files)} من {need}. "
+        "مش هنعيد استخدام نفس المقطع."
+    )
 
 video_clips_paths = clip_files
 
@@ -722,9 +747,11 @@ if not kaggle_success:
     video_clips = [VideoFileClip(f).resized(width=1280) for f in clip_files]
     final_video = concatenate_videoclips(video_clips, method="chain")
 
-    if final_video.duration < target_duration:
-        loops_needed = math.ceil(target_duration / final_video.duration)
-        final_video = concatenate_videoclips([final_video] * loops_needed, method="chain")
+    if final_video.duration < target_duration * 0.98:
+        raise SystemExit(
+            f"❌ مجموع المشاهد {final_video.duration:.1f} ث أقل من الصوت "
+            f"{target_duration:.1f} ث. اللوب اتشال."
+        )
 
     final_video = final_video.subclipped(0, target_duration)
     final_video = final_video.with_audio(audio_clip)
@@ -741,6 +768,45 @@ if not kaggle_success:
     )
 
 print("الفيديو جاهز")
+
+def assert_scenes_change(video_path, at=(0.02, 0.5, 0.98), tol=6):
+    """يرفض الفيديو لو أول فريم ونصه وآخره نفس الصورة.
+
+    المقارنة بصمة إدراكية 16x16 (متوسط السطوع) مش md5: الترميز بيغيّر
+    البكسلات شوية حتى لو الصورة واحدة، فالبصمة الإدراكية بتقيس الصورة
+    نفسها مش البايتات.
+    """
+    import io
+    import subprocess
+    from PIL import Image
+
+    probe = json.loads(subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "json", video_path],
+        capture_output=True, text=True, check=True).stdout)
+    dur = float(probe["format"]["duration"])
+
+    def sig(frac):
+        t = max(0.0, dur * frac - 0.05)
+        png = subprocess.run(
+            ["ffmpeg", "-v", "error", "-ss", f"{t:.2f}", "-i", video_path,
+             "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
+            capture_output=True, check=True).stdout
+        im = Image.open(io.BytesIO(png)).convert("L").resize((16, 16))
+        px = list(im.getdata())
+        avg = sum(px) / len(px)
+        return "".join("1" if p > avg else "0" for p in px)
+
+    sigs = [sig(f) for f in at]
+    worst = max(sum(1 for a, b in zip(sigs[0], s) if a != b) for s in sigs[1:])
+    if worst <= tol:
+        raise SystemExit(
+            f"❌ الفيديو صورة ساكنة (أقصى فرق {worst}/256). مش هينشر."
+        )
+
+
+assert_scenes_change("story.mp4")
+
 save_json(
     STATE_PATH,
     {
