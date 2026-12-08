@@ -1,0 +1,200 @@
+{
+ "episode": "ep-001",
+ "title": "مشحوف أبوي | البارت 1",
+ "language": "ar-IQ",
+ "target_scene_seconds": 15,
+ "character_bible": {
+  "huda": "Iraqi woman, 24, dark abaya, black scarf, expressive eyes, no makeup",
+  "father": "Iraqi man, 60s, grey moustache, brown dishdasha, carpenter's hands (memory only)",
+  "mohammed": "Iraqi young man, 19, thin, jeans and light shirt",
+  "mother": "Iraqi woman, 50s, black dress, white headscarf",
+  "abu_ragid": "Iraqi man, 60s, white dishdasha, old burn scar on right forearm"
+ },
+ "style": "photoreal live-action, 16:9, natural light, dust and heat, muted warm grade, no on-screen text, no captions",
+ "scenes": [
+  {
+   "id": "s01",
+   "line_start": 0,
+   "line_end": 0,
+   "duration_s": 15,
+   "shot": "Old carpentry workshop in Amarah, Iraq at dawn: dust floating in a shaft of light, a hand plane resting on wood shavings, a small saw blade catching the sun as a man's weathered hand lifts it. Slow handheld drift, shallow depth of field. Live-action look.",
+   "motion_required": true
+  },
+  {
+   "id": "s02",
+   "line_start": 1,
+   "line_end": 2,
+   "duration_s": 15,
+   "shot": "An empty wooden chair in a workshop, a small saw still on the floor beside it. Camera slowly pushes in on the chair, then tilts to a half-built wooden boat rib. Wind moves sawdust across the concrete.",
+   "motion_required": true
+  },
+  {
+   "id": "s03",
+   "line_start": 3,
+   "line_end": 3,
+   "duration_s": 15,
+   "shot": "Iraqi house at night: a woman in a black dress and white headscarf reciting by lamplight, curtains breathing in the wind; cut to the Tigris water lapping against a reed bank outside the window, reflections shaking.",
+   "motion_required": true
+  },
+  {
+   "id": "s04",
+   "line_start": 4,
+   "line_end": 5,
+   "duration_s": 15,
+   "shot": "A young Iraqi woman in a dark abaya walks through a dusty workshop, dust motes swirling around her; she touches a nail tin and a hanging saw that sways gently after her hand leaves it.",
+   "motion_required": true
+  },
+  {
+   "id": "s05",
+   "line_start": 6,
+   "line_end": 7,
+   "duration_s": 15,
+   "shot": "Close-up of a black notebook opening in her hands, pages turning in the wind; light rakes across ruled pages with handwritten names and numbers, her finger tracing one line slowly.",
+   "motion_required": true
+  },
+  {
+   "id": "s06",
+   "line_start": 8,
+   "line_end": 9,
+   "duration_s": 15,
+   "shot": "Her face in profile in workshop light as she reads; she looks up, and behind her the empty chair sits out of focus. Subtle head movement, blinking, breath.",
+   "motion_required": true
+  },
+  {
+   "id": "s07",
+   "line_start": 10,
+   "line_end": 11,
+   "duration_s": 15,
+   "shot": "An Iraqi family kitchen: mother at the stove stirring, steam rising; the young man leans on the doorframe and turns away. Both move naturally, small gestures, warm window light.",
+   "motion_required": true
+  },
+  {
+   "id": "s08",
+   "line_start": 12,
+   "line_end": 12,
+   "duration_s": 15,
+   "shot": "A wide dusty street in Amarah: a tall older man in a white dishdasha walks toward the camera, his dishdasha moving in the wind, a folded paper in his hand; heat shimmer above the asphalt.",
+   "motion_required": true
+  },
+  {
+   "id": "s09",
+   "line_start": 13,
+   "line_end": 14,
+   "duration_s": 15,
+   "shot": "Doorway of an Iraqi house: the young man blocks the door, the older man unfolds a folded paper, the paper flutters in the breeze; both men shift their weight, hands gesturing.",
+   "motion_required": true
+  },
+  {
+   "id": "s10",
+   "line_start": 15,
+   "line_end": 16,
+   "duration_s": 15,
+   "shot": "The mother appears from the kitchen, cloth in her hands, and stops still in the hallway; the older man's eyes move to her. Slow push-in past the young man's shoulder.",
+   "motion_required": true
+  },
+  {
+   "id": "s11",
+   "line_start": 17,
+   "line_end": 18,
+   "duration_s": 15,
+   "shot": "The older man turns his head toward the workshop door, then walks in; camera follows him as he passes the workbench and stops in front of the half-built boat rib. His hand hovers over the wood.",
+   "motion_required": true
+  },
+  {
+   "id": "s12",
+   "line_start": 19,
+   "line_end": 19,
+   "duration_s": 15,
+   "shot": "The narrator steps into frame beside him; both look down at the unfinished wooden rib. Sawdust drifts between them; the older man's fingers brush the wood.",
+   "motion_required": true
+  },
+  {
+   "id": "s13",
+   "line_start": 20,
+   "line_end": 22,
+   "duration_s": 15,
+   "shot": "Close on the older man speaking, jaw moving, then on the mother: her cloth drops from her hands and she lowers herself to the floor, back against the wall, breathing hard.",
+   "motion_required": true
+  },
+  {
+   "id": "s14",
+   "line_start": 23,
+   "line_end": 25,
+   "duration_s": 15,
+   "shot": "The daughter kneels beside her mother, hand on her shoulder; the mother's lips move quietly. The room is still except for a curtain and a ceiling fan turning slowly.",
+   "motion_required": true
+  },
+  {
+   "id": "s15",
+   "line_start": 26,
+   "line_end": 26,
+   "duration_s": 15,
+   "shot": "Memory flashback in warm washed-out tones: 2006, a house fire at night in a reed village; a younger man in a dishdasha runs out carrying a small boy, embers swirling, smoke rolling. Handheld, urgent.",
+   "motion_required": true
+  },
+  {
+   "id": "s16",
+   "line_start": 27,
+   "line_end": 27,
+   "duration_s": 15,
+   "shot": "Extreme close-up of a right forearm with an old glossy burn scar, firelight flickering over the skin; the arm turns slowly, tendons moving.",
+   "motion_required": true
+  },
+  {
+   "id": "s17",
+   "line_start": 28,
+   "line_end": 28,
+   "duration_s": 15,
+   "shot": "The mother speaking, tears on her cheeks; intercut with the father's hands in a memory, sanding a wooden plank, sawdust falling in slow motion.",
+   "motion_required": true
+  },
+  {
+   "id": "s18",
+   "line_start": 29,
+   "line_end": 31,
+   "duration_s": 15,
+   "shot": "Two men sitting on a low sofa in an Iraqi sitting room, tea glasses steaming on a tray; the older man nods slowly, the young man watches him; steam rises and curls.",
+   "motion_required": true
+  },
+  {
+   "id": "s19",
+   "line_start": 32,
+   "line_end": 32,
+   "duration_s": 15,
+   "shot": "Tea being poured from a small kettle into an istikan glass, steam rising; hands pass the glass; faces in soft window light, small smiles, natural movement.",
+   "motion_required": true
+  },
+  {
+   "id": "s20",
+   "line_start": 33,
+   "line_end": 36,
+   "duration_s": 15,
+   "shot": "The older man stands to leave, then turns back at the door; the young man steps forward and speaks; the older man's face softens into a first smile.",
+   "motion_required": true
+  },
+  {
+   "id": "s21",
+   "line_start": 37,
+   "line_end": 37,
+   "duration_s": 15,
+   "shot": "Back in the workshop at dusk: the daughter wipes the boat rib with her palm, dust lifting into the last light; her hand moves slowly along the grain.",
+   "motion_required": true
+  },
+  {
+   "id": "s22",
+   "line_start": 38,
+   "line_end": 39,
+   "duration_s": 15,
+   "shot": "Her fingers find carved marks under the wood; she tilts the rib toward the light, turning it; the camera pushes in on two carved letters in the grain.",
+   "motion_required": true
+  },
+  {
+   "id": "s23",
+   "line_start": 40,
+   "line_end": 41,
+   "duration_s": 15,
+   "shot": "Her face in close-up, eyes widening, breath visible; behind her the workshop goes dark except a lamp; she turns toward the door and the frame ends on the unfinished boat.",
+   "motion_required": true
+  }
+ ]
+}

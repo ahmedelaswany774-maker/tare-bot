@@ -1,0 +1,84 @@
+name: Original Episode - قصص واقعيه (نص أصلي + مشاهد متحركة مولّدة + صوت أحمد)
+# خط الإنتاج الجديد. كل مرحلة بتمنع اللي بعدها لو البوابة اللي قبلها فشلت.
+on:
+  workflow_dispatch:
+    inputs:
+      episode:
+        description: "مجلد الحلقة"
+        required: true
+        default: "content/original/ep-001"
+      stage:
+        description: "لحد فين نمشي"
+        required: true
+        default: "gates"
+        type: choice
+        options: [gates, scenes, produce, all]
+      privacy:
+        description: "خصوصية الرفع"
+        required: true
+        default: "private"
+        type: choice
+        options: [private, unlisted, public]
+      dry_run:
+        description: "من غير رفع"
+        required: true
+        default: "yes"
+        type: choice
+        options: ["yes", "no"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: original-episode
+  cancel-in-progress: false
+
+jobs:
+  original-episode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ffmpeg
+          pip install -r requirements-story.txt requests numpy google-api-python-client google-auth google-auth-oauthlib
+          pip install kaggle || true
+
+      - name: Gate 1+2 - أصالة النص وخطة المشاهد والمقاطع المولّدة
+        run: python -m original_line.build --episode "${{ inputs.episode }}" --stage gates
+
+      - name: Scenes - توليد المشاهد على Kaggle
+        if: ${{ inputs.stage == 'scenes' || inputs.stage == 'all' }}
+        env:
+          KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+          KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+        run: python -m original_line.generate_scenes --episode "${{ inputs.episode }}"
+
+      - name: Gate 3 - صوت أحمد المنسوخ + تجميع الماستر
+        if: ${{ inputs.stage == 'produce' || inputs.stage == 'all' }}
+        env:
+          FISH_API_KEY: ${{ secrets.FISH_API_KEY }}
+          FISH_VOICE_ID: ${{ secrets.FISH_VOICE_ID }}
+          TTS_BACKEND: fish
+        run: |
+          python -m original_line.build --episode "${{ inputs.episode }}" --stage gates
+          python -m original_line.build --episode "${{ inputs.episode }}" --stage tts
+          python -m original_line.build --episode "${{ inputs.episode }}" --stage assemble
+
+      - name: Publish
+        if: ${{ (inputs.stage == 'produce' || inputs.stage == 'all') && inputs.dry_run == 'no' }}
+        env:
+          YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
+          DRY_RUN: "false"
+        run: python -m original_line.build --episode "${{ inputs.episode }}" --stage upload --privacy "${{ inputs.privacy }}"
+
+      - name: Gates report
+        if: always()
+        run: cat "${{ inputs.episode }}/build/gates.json" || true
