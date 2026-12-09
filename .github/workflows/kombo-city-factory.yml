@@ -262,6 +262,24 @@ jobs:
               print("No pending rendered video found; scheduled runs may generate the next idea.")
           PY
 
+      - name: Hook gate (first second)
+        if: ${{ !cancelled() && (steps.render.outcome == 'success' || steps.pending.outputs.video != '') }}
+        env:
+          VIDEO_PATH: ${{ steps.pending.outputs.video || steps.render.outputs.video }}
+        run: |
+          set -euo pipefail
+          test -n "$VIDEO_PATH" || { echo "::error::Hook gate: VIDEO_PATH is empty"; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ara
+          python -m pip install --quiet numpy pillow
+          python tools/hook_gate.py "$VIDEO_PATH" --log hook_gate_log.jsonl
+
+      - name: Upload hook gate log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hook-gate-log
+          path: hook_gate_log.jsonl
+
       - name: Publish Short to رواة الواقع on YouTube
         id: publish
         if: ${{ !cancelled() && (steps.render.outcome == 'success' || steps.pending.outputs.video != '') }}

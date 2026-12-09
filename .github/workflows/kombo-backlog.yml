@@ -46,6 +46,24 @@ jobs:
       - name: Install dependencies
         if: steps.pending.outputs.video != ''
         run: python -m pip install --disable-pip-version-check google-api-python-client google-auth
+      - name: Hook gate (first second)
+        if: steps.pending.outputs.video != ''
+        env:
+          VIDEO_PATH: ${{ steps.pending.outputs.video }}
+        run: |
+          set -euo pipefail
+          test -n "$VIDEO_PATH" || { echo "::error::Hook gate: VIDEO_PATH is empty"; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq tesseract-ocr tesseract-ocr-ara
+          python -m pip install --quiet numpy pillow
+          python tools/hook_gate.py "$VIDEO_PATH" --log hook_gate_log.jsonl
+
+      - name: Upload hook gate log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hook-gate-log
+          path: hook_gate_log.jsonl
+
       - name: Publish to YouTube
         if: steps.pending.outputs.video != ''
         env:
