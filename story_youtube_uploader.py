@@ -29,6 +29,9 @@ DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", 
 METADATA_PATH = "story_metadata.json"
 STATE_PATH = "upload_state.json"
 RUN_STARTED_AT = time.time()
+# The rendered master the upload step feeds to YouTube. Same name the workflow
+# renders; override with VIDEO_PATH when a run names it differently.
+VIDEO_PATH = os.environ.get("VIDEO_PATH", "story.mp4").strip() or "story.mp4"
 SERIES_MANIFEST_PATH = os.environ.get("SERIES_MANIFEST_PATH", "content/series/real_stories.json")
 GROWTH_POLICY_PATH = os.environ.get("GROWTH_POLICY_PATH", "content/strategy/growth_policy.json")
 EPISODE_SELECTOR = os.environ.get("EPISODE_NUMBER", "1").strip().lower()
@@ -1088,7 +1091,7 @@ def assert_scenes_distinct(video_path, scene_lengths=None, scene_count=None,
 assert_scenes_change("story.mp4")
 assert_scenes_distinct("story.mp4", scene_lengths=scene_lengths, scene_count=len(clip_files))
 
-THUMBNAIL_FILE = make_episode_thumbnail("story.mp4", episode, METADATA_PATH)
+THUMBNAIL_FILE = make_episode_thumbnail(VIDEO_PATH, episode, METADATA_PATH)
 print(f"thumbnail for this episode: {THUMBNAIL_FILE}")
 
 save_json(
