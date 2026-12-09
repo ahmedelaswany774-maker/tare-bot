@@ -2,7 +2,7 @@ import asyncio
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import edge_tts
@@ -13,6 +13,7 @@ from bidi.algorithm import get_display
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 from googleapiclient.http import MediaFileUpload
 
 METADATA_PATH = Path(os.environ.get("METADATA_PATH", "story_metadata.json"))
@@ -23,11 +24,75 @@ SHORT_VIDEO = Path("story_short.mp4")
 VOICE_FILE = Path("teaser_voice.mp3")
 CAPTION_DIR = Path("teaser_captions")
 MAX_SECONDS = int(os.environ.get("SHORT_MAX_SECONDS", "50"))
+DEFER_HOURS = int(os.environ.get("SHORT_DEFER_HOURS", "24"))
 WIDTH, HEIGHT = 1080, 1920
 
 
 def save_json(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def is_upload_limit_error(exc) -> bool:
+    """True only for the account-level daily upload limit (uploadLimitExceeded).
+
+    Anything else (quota, permissions, bad request) must keep failing loudly.
+    """
+    if not isinstance(exc, HttpError):
+        return False
+    try:
+        content = json.loads(exc.content.decode("utf-8", "replace"))
+    except Exception:
+        return False
+    error = content.get("error") or {}
+    for item in error.get("errors") or []:
+        if item.get("reason") == "uploadLimitExceeded":
+            return True
+    return "exceeded the number of videos" in (error.get("message") or "").lower()
+
+
+def defer_upload(exc, short_path, long_video_id):
+    """Park the short instead of failing: the daily limit resets, the file does not."""
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    payload = {
+        "status": "deferred_daily_limit",
+        "short_video": str(short_path),
+        "related_long_video_id": long_video_id,
+        "error_reason": "uploadLimitExceeded",
+        "error_text": str(exc)[:500],
+        "deferred_at": now.isoformat(),
+        "next_attempt_at": (now + timedelta(hours=DEFER_HOURS)).isoformat(),
+    }
+    save_json(SHORT_STATE_PATH, payload)
+    print("حد الرفع اليومي على الحساب (uploadLimitExceeded) - الشورت اتحفظ في الطابور "
+          "ومش هيتجرب تاني في نفس التشغيل، والمرة الجاية بعد %d ساعة: %s"
+          % (DEFER_HOURS, payload["next_attempt_at"]))
+    return payload
+
+
+def deferred_short_due():
+    """Return the parked state when its retry time has come, else None."""
+    if not SHORT_STATE_PATH.exists():
+        return None
+    try:
+        state = json.loads(SHORT_STATE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if state.get("status") != "deferred_daily_limit":
+        return None
+    due = state.get("next_attempt_at")
+    if not due:
+        return None
+    try:
+        due_at = datetime.fromisoformat(due)
+    except ValueError:
+        return None
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) < due_at:
+        print("الشورت المؤجل مستني لحد %s - مفيش حاجة تتعمل في التشغيل ده." % due)
+        return None
+    print("موعد إعادة المحاولة وصل (%s) - بنحاول تاني." % due)
+    return state
 
 
 def make_caption_image(text, path):
@@ -116,6 +181,13 @@ def main():
     long_video_id = long_state.get("youtube_video_id")
     if not long_video_id:
         raise ValueError("Long video upload is missing; refusing to publish a teaser")
+    if SHORT_STATE_PATH.exists():
+        try:
+            previous = json.loads(SHORT_STATE_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            previous = {}
+        if previous.get("status") == "deferred_daily_limit" and deferred_short_due() is None:
+            return
     teaser = metadata.get("teaser_script", "").strip()
     if not teaser:
         raise ValueError("Missing teaser_script; refusing to upload a raw crop")
@@ -150,15 +222,21 @@ def main():
             short_scheduled = teaser_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
             status = {"privacyStatus": "private", "selfDeclaredMadeForKids": False, "publishAt": short_scheduled}
 
-    response = youtube.videos().insert(
-        part="snippet,status",
-        body={"snippet": {
-            "title": title[:100], "description": description[:5000],
-            "tags": metadata.get("tags", []) + ["Shorts", "قصص واقعية", "القصة الكاملة"],
-            "categoryId": "24",
-        }, "status": status},
-        media_body=MediaFileUpload(str(SHORT_VIDEO), mimetype="video/mp4", resumable=True),
-    ).execute()
+    try:
+        response = youtube.videos().insert(
+            part="snippet,status",
+            body={"snippet": {
+                "title": title[:100], "description": description[:5000],
+                "tags": metadata.get("tags", []) + ["Shorts", "قصص واقعية", "القصة الكاملة"],
+                "categoryId": "24",
+            }, "status": status},
+            media_body=MediaFileUpload(str(SHORT_VIDEO), mimetype="video/mp4", resumable=True),
+        ).execute()
+    except HttpError as exc:
+        if is_upload_limit_error(exc):
+            defer_upload(exc, SHORT_VIDEO, long_video_id)
+            return
+        raise
     short_id = response["id"]
     save_json(SHORT_STATE_PATH, {
         "status": "uploaded", "short_video_id": short_id,
