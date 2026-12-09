@@ -1,0 +1,27 @@
+name: Workflow guard
+
+# Cheap protection for a repository that holds secrets: no workflow may be
+# reachable from a fork. Runs without any secret of its own.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'tools/workflow_guard.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Refuse fork-reachable secret paths
+        run: python tools/workflow_guard.py
