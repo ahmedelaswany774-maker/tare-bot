@@ -3,8 +3,10 @@ name: Kombo backlog - publish oldest pending video (hourly)
 # The regular Kombo schedule is paused while this runs. Safe to re-run: a video with a receipt is never uploaded twice.
 on:
   workflow_dispatch:
-  schedule:
-    - cron: "7 * * * *"
+  # schedule removed 2026-12-09 on the owner's order: manual disable can be switched
+  # back on by accident and cron never asks. Re-add deliberately if ever needed.
+  # schedule:
+  # - cron: "7 * * * *"
 permissions:
   contents: write
   actions: write
