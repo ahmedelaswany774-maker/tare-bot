@@ -57,6 +57,13 @@ jobs:
           python -m pip install --quiet numpy pillow
           python tools/hook_gate.py "$VIDEO_PATH" --log hook_gate_log.jsonl
 
+      - name: Upload hook gate log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hook-gate-log
+          path: hook_gate_log.jsonl
+
       - name: Publish to YouTube
         if: steps.pending.outputs.video != ''
         env:
