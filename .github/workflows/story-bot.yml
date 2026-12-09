@@ -277,6 +277,18 @@ jobs:
           command -v ffprobe
           ffmpeg -version | head -n 1
           ffprobe -version | head -n 1
+      - name: Install thumbnail font
+        if: steps.preflight.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          F=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf
+          if [ ! -f "$F" ]; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y --no-install-recommends fonts-dejavu-core
+          fi
+          test -f "$F"
+          echo "thumbnail font: $F"
       - name: Build episode and publish automatically
         if: steps.preflight.outputs.ready == 'true'
         id: build_draft
