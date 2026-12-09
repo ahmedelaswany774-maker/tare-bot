@@ -1188,6 +1188,24 @@ if DRY_RUN:
     print("::notice::DRY_RUN=1: master built, YouTube upload skipped (no video was sent to YouTube).")
     raise SystemExit(0)
 
+# First-second hook gate: a FAIL stops the upload before anything reaches YouTube.
+HOOK_GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "hook_gate.py")
+HOOK_GATE_LOG = os.environ.get("HOOK_GATE_LOG", "hook_gate_log.jsonl")
+_hook = subprocess.run(
+    ["python3", HOOK_GATE, "story.mp4", "--log", HOOK_GATE_LOG],
+    capture_output=True, text=True,
+)
+if _hook.stdout.strip():
+    print(_hook.stdout.strip())
+if _hook.returncode != 0:
+    if _hook.stderr.strip():
+        print(_hook.stderr.strip())
+    raise SystemExit(
+        "HOOK GATE FAILED: the first second of story.mp4 did not pass the gate "
+        "(numbers are in %s). Nothing was uploaded to YouTube." % HOOK_GATE_LOG
+    )
+print("HOOK GATE: PASS")
+
 upload_body = {
     "snippet": {
         "title": video_title[:100],
