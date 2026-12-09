@@ -17,8 +17,10 @@ on:
           - render_pending
           - publish_latest
         default: prepare_images
-  schedule:
-    - cron: "37 6,10,14,18 * * *"
+  # schedule removed 2026-12-09 on the owner's order: manual disable can be switched
+  # back on by accident and cron never asks. Re-add deliberately if ever needed.
+  # schedule:
+  # - cron: "37 6,10,14,18 * * *"
 
 permissions:
   contents: write
