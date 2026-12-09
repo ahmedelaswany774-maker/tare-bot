@@ -28,6 +28,10 @@ PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
 DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"}
 METADATA_PATH = "story_metadata.json"
 STATE_PATH = "upload_state.json"
+RUN_STARTED_AT = time.time()
+# The rendered master the upload step feeds to YouTube. Same name the workflow
+# renders; override with VIDEO_PATH when a run names it differently.
+VIDEO_PATH = os.environ.get("VIDEO_PATH", "story.mp4").strip() or "story.mp4"
 SERIES_MANIFEST_PATH = os.environ.get("SERIES_MANIFEST_PATH", "content/series/real_stories.json")
 GROWTH_POLICY_PATH = os.environ.get("GROWTH_POLICY_PATH", "content/strategy/growth_policy.json")
 EPISODE_SELECTOR = os.environ.get("EPISODE_NUMBER", "1").strip().lower()
@@ -75,6 +79,171 @@ def load_youtube_token_info(raw):
 def save_json(path, payload):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
+
+def make_episode_thumbnail(video_path, episode, metadata_path):
+    """Render this episode's own 1280x720 thumbnail.jpg next to the metadata file.
+
+    Owner order 2026-12-09: every episode ships its own thumbnail, nothing is
+    reused between episodes, and the upload is refused if this step did not run.
+    """
+    try:
+        from PIL import Image, ImageDraw, ImageFont, ImageFilter
+    except ImportError:
+        raise SystemExit("THUMBNAIL: Pillow is missing - add Pillow to requirements.txt")
+
+    out_dir = os.path.dirname(os.path.abspath(metadata_path))
+    out_path = os.path.join(out_dir, "thumbnail.jpg")
+    text = (episode.get("thumbnail_text") or episode.get("title") or "").strip()
+    if not text:
+        raise SystemExit(
+            "THUMBNAIL: episode %r has no thumbnail_text to put on the image"
+            % (episode.get("episode_id"),)
+        )
+
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+         "-of", "default=nw=1:nk=1", video_path],
+        capture_output=True, text=True, check=True,
+    )
+    duration = float(probe.stdout.strip() or 0)
+
+    best, best_score = None, -1.0
+    for frac in (0.05, 0.12, 0.2, 0.3, 0.4, 0.5, 0.65, 0.8):
+        frame_path = os.path.join(out_dir, "_thumb_candidate_%02d.png" % int(frac * 100))
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-ss", "%.2f" % max(0.5, duration * frac),
+             "-i", video_path, "-frames:v", "1", frame_path],
+            check=True,
+        )
+        img = Image.open(frame_path).convert("RGB")
+        gray = img.convert("L").resize((64, 36))
+        px = list(gray.getdata())
+        mean = sum(px) / len(px)
+        var = sum((p - mean) ** 2 for p in px) / len(px)
+        # the episode burns its captions low-centre; a frame whose caption band is
+        # bright would fight the headline, so it scores lower
+        band = gray.crop((13, 21, 51, 33))
+        bp = list(band.getdata())
+        bright = sum(1 for p in bp if p > 200) / max(1, len(bp))
+        score = var * (1 - min(1.0, bright * 3.0)) if mean > 18 else -1.0
+        if score > best_score:
+            best, best_score = img, score
+        os.remove(frame_path)
+    if best is None:
+        raise SystemExit("THUMBNAIL: every candidate frame was near-black")
+
+    W, H = 1280, 720
+    scale = max(W / best.width, H / best.height)
+    frame = best.resize(
+        (max(W, int(best.width * scale + 0.5)), max(H, int(best.height * scale + 0.5))),
+        Image.LANCZOS,
+    )
+    left = (frame.width - W) // 2
+    top = (frame.height - H) // 2
+    frame = frame.crop((left, top, left + W, top + H)).convert("RGBA")
+
+    band = int(H * 0.55)
+    grad = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grad)
+    for i in range(band):
+        gd.rectangle([0, H - band + i, W, H - band + i], fill=(0, 0, 0, int(150 * i / band)))
+    frame = Image.alpha_composite(frame, grad)
+
+    font_candidates = [
+        os.environ.get("THUMBNAIL_FONT", ""),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets/fonts/thumbnail.ttf"),
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/noto/NotoKufiArabic-Black.ttf",
+    ]
+    font_path = next((p for p in font_candidates if p and os.path.isfile(p)), None)
+    if not font_path:
+        raise SystemExit("THUMBNAIL: no font found - set THUMBNAIL_FONT to a .ttf path")
+
+    rtl = any("\u0600" <= ch <= "\u06ff" for ch in text)
+    direction = "rtl" if rtl else "ltr"
+    language = "ar" if rtl else "en"
+    probe_img = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+
+    def measure(size, lines):
+        font = ImageFont.truetype(font_path, size, layout_engine=ImageFont.Layout.RAQM)
+        widths = [
+            probe_img.textbbox((0, 0), ln, font=font, direction=direction, language=language)[2]
+            for ln in lines
+        ]
+        return font, widths
+
+    words = text.split()
+    lines = [text]
+    size = 120
+    font, widths = measure(size, lines)
+    while size >= 40:
+        font, widths = measure(size, lines)
+        if max(widths) <= W - 120:
+            break
+        if len(lines) == 1 and len(words) > 1:
+            mid = (len(words) + 1) // 2
+            lines = [" ".join(words[:mid]), " ".join(words[mid:])]
+            continue
+        size -= 4
+
+    layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(layer)
+    line_h = int(size * 1.35)
+    y = int(H * 0.78) - line_h * len(lines)
+    for ln in lines:
+        box = ld.textbbox((0, 0), ln, font=font, direction=direction, language=language)
+        ld.text(
+            ((W - (box[2] - box[0])) // 2 - box[0], y - box[1]), ln, font=font,
+            fill=(255, 255, 255, 255), direction=direction, language=language,
+        )
+        y += line_h
+
+    shadow = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    shadow.putalpha(layer.split()[3].point(lambda a: int(a * 0.75)))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(10))
+    frame = Image.alpha_composite(frame, shadow)
+    frame = Image.alpha_composite(frame, layer)
+
+    out = frame.convert("RGB")
+    out.save(out_path, quality=90, optimize=True)
+    if os.path.getsize(out_path) > 2 * 1024 * 1024:
+        out.save(out_path, quality=75, optimize=True)
+    print("thumbnail rendered: %s (%d bytes)" % (out_path, os.path.getsize(out_path)))
+    return out_path
+
+
+def _resolve_episode_thumbnail(episode, metadata_path):
+    candidates = []
+    env_path = os.environ.get("THUMBNAIL_PATH", "").strip()
+    if env_path:
+        candidates.append(env_path)
+    if isinstance(episode, dict):
+        ep_path = str(episode.get("thumbnail_path") or "").strip()
+        if ep_path:
+            candidates.append(ep_path)
+    candidates.append(
+        os.path.join(os.path.dirname(os.path.abspath(metadata_path)), "thumbnail.jpg")
+    )
+    for path in candidates:
+        if os.path.isfile(path) and os.path.getsize(path) > 0:
+            if os.path.getmtime(path) < RUN_STARTED_AT - 5:
+                raise SystemExit(
+                    "REFUSED: %s exists but was written before this run started - that is "
+                    "an older episode's thumbnail. Delete it or render this episode's own "
+                    "thumbnail.jpg; the uploader never reuses an older episode's thumbnail."
+                    % path
+                )
+            return path
+    raise SystemExit(
+        "REFUSED: no thumbnail file for episode %s (title: %r). Looked for: %s. "
+        "Save this episode's own thumbnail at the last path, or set THUMBNAIL_PATH. "
+        "The uploader never reuses an older episode's thumbnail."
+        % (
+            episode.get("episode_id") if isinstance(episode, dict) else None,
+            episode.get("title") if isinstance(episode, dict) else None,
+            ", ".join(candidates),
+        )
+    )
 
 def load_growth_policy():
     return json.loads(Path(GROWTH_POLICY_PATH).read_text(encoding="utf-8"))
@@ -922,12 +1091,16 @@ def assert_scenes_distinct(video_path, scene_lengths=None, scene_count=None,
 assert_scenes_change("story.mp4")
 assert_scenes_distinct("story.mp4", scene_lengths=scene_lengths, scene_count=len(clip_files))
 
+THUMBNAIL_FILE = make_episode_thumbnail(VIDEO_PATH, episode, METADATA_PATH)
+print(f"thumbnail for this episode: {THUMBNAIL_FILE}")
+
 save_json(
     STATE_PATH,
     {
         "status": "rendered",
         "video": "story.mp4",
         "metadata": METADATA_PATH,
+        "thumbnail_file": THUMBNAIL_FILE,
         "series_id": manifest["series_id"],
         "episode_id": episode["episode_id"],
         "episode_number": episode["episode_number"],
@@ -1030,6 +1203,8 @@ upload_body = {
         **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
     },
 }
+THUMBNAIL_FILE = _resolve_episode_thumbnail(episode, METADATA_PATH)
+
 request = youtube.videos().insert(
     part="snippet,status",
     body=upload_body,
@@ -1063,6 +1238,17 @@ except Exception as upload_exc:
 video_id = response.get("id")
 if not video_id:
     raise RuntimeError("YouTube upload returned no video ID; episode remains locked to prevent duplicate uploads.")
+try:
+    youtube.thumbnails().set(
+        videoId=video_id, media_body=MediaFileUpload(THUMBNAIL_FILE)
+    ).execute()
+except Exception as exc:  # the video is already up; make the failure loud, never silent
+    raise SystemExit(
+        "THUMBNAIL FAILED for %s (file: %s): %s - the video is uploaded but carries "
+        "no custom thumbnail. Set it by hand before publishing."
+        % (video_id, THUMBNAIL_FILE, exc)
+    )
+print(f"thumbnail set on {video_id} from {THUMBNAIL_FILE}")
 confirmed_privacy = response.get("status", {}).get("privacyStatus")
 if confirmed_privacy != privacy_status:
     raise RuntimeError(
@@ -1109,6 +1295,7 @@ save_json(
         "channel_title": channel.get("snippet", {}).get("title", ""),
         "video": "story.mp4",
         "metadata": METADATA_PATH,
+        "thumbnail_file": THUMBNAIL_FILE,
         "series_id": manifest["series_id"],
         "episode_id": episode["episode_id"],
         "episode_number": episode["episode_number"],

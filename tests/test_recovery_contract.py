@@ -112,6 +112,34 @@ class RecoveryContractTests(unittest.TestCase):
         self.assertIn('"status": "rendered"', self.uploader)
         self.assertIn('"status": "uploaded"', self.uploader)
 
+    def test_render_step_writes_this_episodes_own_thumbnail(self):
+        self.assertIn("def make_episode_thumbnail(", self.uploader)
+        self.assertIn('os.path.join(out_dir, "thumbnail.jpg")', self.uploader)
+        self.assertIn("THUMBNAIL_FILE = make_episode_thumbnail(", self.uploader)
+        # the thumbnail must be rendered before the upload guard runs
+        self.assertLess(
+            self.uploader.index("THUMBNAIL_FILE = make_episode_thumbnail("),
+            self.uploader.index("THUMBNAIL_FILE = _resolve_episode_thumbnail("),
+        )
+        self.assertIn("Pillow", (ROOT / "requirements.txt").read_text(encoding="utf-8"))
+
+    def test_every_upload_uses_its_own_thumbnail_and_stops_when_missing(self):
+        self.assertIn("_resolve_episode_thumbnail", self.uploader)
+        self.assertIn("THUMBNAIL_PATH", self.uploader)
+        self.assertIn("thumbnails().set", self.uploader)
+        self.assertIn("thumbnail_file", self.uploader)
+        self.assertIn("never reuses an older episode's thumbnail", self.uploader)
+        self.assertIn("RUN_STARTED_AT", self.uploader)
+        # the guard must run before the video is inserted, and the set call after it
+        self.assertLess(
+            self.uploader.index("THUMBNAIL_FILE = _resolve_episode_thumbnail"),
+            self.uploader.index("request = youtube.videos().insert("),
+        )
+        self.assertLess(
+            self.uploader.index('video_id = response.get("id")'),
+            self.uploader.index("youtube.thumbnails().set("),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
