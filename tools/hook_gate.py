@@ -162,3 +162,54 @@ def logo_check(frames, logo_path):
             'pass': (c >= 0.5 and area <= T_LOGO and 'middle' not in corner)}
 
 def main():
+    args = sys.argv[1:]
+    if not args:
+        print(__doc__); sys.exit(2)
+    path = args[0]
+    logo = None
+    if '--logo' in args:
+        logo = args[args.index('--logo')+1]
+    with tempfile.TemporaryDirectory() as tmp:
+        frames = load_frames(path, tmp)
+    if not frames:
+        print(json.dumps({'result':'ERROR','reason':'no frame decoded'})); sys.exit(2)
+    h, w = frames[0].size[1], frames[0].size[0]
+    res = {'file': os.path.basename(path), 'frame': f'{w}x{h}',
+           'brightness': brightness(frames), 'motion': motion(frames),
+           'top_text': top_text(frames), 'logo': logo_check(frames, logo)}
+    tt = res['top_text']; br = res['brightness']; mo = res['motion']
+    card = bool(tt['pass'])
+    live = bool(br['pass']) and bool(mo['pass'])
+    res['gate'] = {'A_readable_card': card, 'B_bright_moving': live}
+    reasons = []
+    if not card and not live:
+        reasons.append(f"no readable text card (band {tt['band_pct']}% x {tt['width_pct']}% width, starts {tt.get('start_pct')}%) and not bright+moving (brightness {br['first_pct']}%, motion {mo['score']})")
+    if res['logo']['pass'] is False:
+        reasons.append(f"logo {res['logo']['area_pct']}% at {res['logo']['where']}")
+    res['result'] = 'FAIL' if reasons else 'PASS'
+    res['reasons'] = reasons
+    res['ocr_verified'] = res['top_text'].get('ocr')
+    global WARN_ONLY
+    if res['top_text'].get('ocr') is None and not WARN_ONLY:
+        WARN_ONLY = True
+        print('note: Arabic OCR not installed -> running warn-only (cannot block)', file=sys.stderr)
+    if reasons:
+        rec = {'ts': __import__('datetime').datetime.now().isoformat(timespec='seconds'),
+               'file': res['file'], 'frame': res['frame'],
+               'brightness_pct': br['first_pct'], 'motion': mo['score'],
+               'text_band_pct': tt['band_pct'], 'text_width_pct': tt['width_pct'],
+               'text_runs': tt.get('runs'), 'text_start_pct': tt.get('start_pct'),
+               'ocr': tt.get('ocr'), 'reasons': reasons}
+        try:
+            with open(LOG_PATH, 'a') as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + '\n')
+        except Exception as e:
+            print(f'log write failed: {e}', file=sys.stderr)
+    if WARN_ONLY and reasons:
+        print(json.dumps({'warn_only': True, 'would_block': True, **res}, ensure_ascii=False, indent=1))
+        sys.exit(0)
+    print(json.dumps(res, ensure_ascii=False, indent=1))
+    sys.exit(0 if not reasons else 1)
+
+if __name__ == '__main__':
+    main()
