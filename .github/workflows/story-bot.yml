@@ -289,6 +289,36 @@ jobs:
           fi
           test -f "$F"
           echo "thumbnail font: $F"
+      - name: Verify the card list matches the narration text (before any build)
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          EPISODE_NUMBER: ${{ inputs.episode_number || 'next' }}
+          SERIES_MANIFEST_PATH: content/series/real_stories.json
+        run: |
+          set -euo pipefail
+          SCRIPT=$(python - <<'PYSEL'
+          import json, os
+          from pathlib import Path
+          manifest = Path(os.environ.get("SERIES_MANIFEST_PATH", "content/series/real_stories.json"))
+          selector = (os.environ.get("EPISODE_NUMBER") or "next").strip()
+          episodes = json.loads(manifest.read_text(encoding="utf-8")).get("episodes", [])
+          chosen = None
+          if selector.isdigit():
+              for item in episodes:
+                  if item.get("episode_number") == int(selector):
+                      chosen = item
+                      break
+          else:
+              eligible = [e for e in sorted(episodes, key=lambda i: i.get("episode_number", 0))
+                          if not e.get("published") and not e.get("disabled")
+                          and e.get("upload_status") not in ("uploading", "uploaded")]
+              chosen = eligible[0] if eligible else None
+          print(chosen.get("script_path", "") if chosen else "")
+          PYSEL
+          )
+          test -n "$SCRIPT" || { echo "::error::مفيش سكربت مطابق للحلقة المطلوبة، فحص الكروت مش ممكن."; exit 1; }
+          echo "فحص الكروت على: $SCRIPT"
+          python verify_script_cards.py "$SCRIPT"
       - name: Install Arabic OCR for the hook gate
         if: steps.preflight.outputs.ready == 'true'
         shell: bash
