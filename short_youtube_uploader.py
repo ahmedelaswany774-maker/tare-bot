@@ -25,11 +25,138 @@ VOICE_FILE = Path("teaser_voice.mp3")
 CAPTION_DIR = Path("teaser_captions")
 MAX_SECONDS = int(os.environ.get("SHORT_MAX_SECONDS", "50"))
 DEFER_HOURS = int(os.environ.get("SHORT_DEFER_HOURS", "24"))
+SHORT_QUEUE_PATH = Path(os.environ.get("SHORT_QUEUE_PATH", "short_queue.json"))
 WIDTH, HEIGHT = 1080, 1920
 
 
 def save_json(path, payload):
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _now():
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _parse_due(value, default):
+    try:
+        due_at = datetime.fromisoformat(value) if value else default
+    except ValueError:
+        due_at = default
+    if due_at.tzinfo is None:
+        due_at = due_at.replace(tzinfo=timezone.utc)
+    return due_at
+
+
+def load_queue():
+    if not SHORT_QUEUE_PATH.exists():
+        return []
+    try:
+        items = json.loads(SHORT_QUEUE_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return []
+    return items if isinstance(items, list) else []
+
+
+def save_queue(items) -> None:
+    SHORT_QUEUE_PATH.write_text(
+        json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def enqueue_short(short_path, long_video_id, extra=None):
+    """Queue this short once. Identity is (long video, file), so a re-run of the
+    same episode never re-queues a short that is waiting or already uploaded."""
+    items = load_queue()
+    key = "%s:%s" % (long_video_id, short_path)
+    for item in items:
+        if item.get("key") == key and item.get("status") in (
+            "pending",
+            "deferred_daily_limit",
+            "done",
+        ):
+            return item
+    # One short per DEFER_HOURS: a new item waits until the last upload is that old.
+    first_due = _now()
+    for done in items:
+        if done.get("status") == "done" and done.get("uploaded_at"):
+            first_due = max(first_due, _parse_due(done["uploaded_at"], first_due) + timedelta(hours=DEFER_HOURS))
+    item = {
+        "key": key,
+        "short_video": str(short_path),
+        "related_long_video_id": long_video_id,
+        "status": "pending",
+        "attempts": 0,
+        "added_at": _now().isoformat(),
+        "next_attempt_at": first_due.isoformat(),
+    }
+    if extra:
+        item.update(extra)
+    items.append(item)
+    save_queue(items)
+    return item
+
+
+def next_due_short():
+    """FIFO: the head of the queue decides. Nothing goes up behind a waiting short."""
+    now = _now()
+    for item in load_queue():
+        if item.get("status") not in ("pending", "deferred_daily_limit"):
+            continue
+        if _parse_due(item.get("next_attempt_at"), now) <= now:
+            return item
+        print(
+            "أول شورت في الطابور مستني لحد %s - مفيش رفع في التشغيل ده."
+            % item.get("next_attempt_at")
+        )
+        return None
+    return None
+
+
+def hold_rest_until_next_day():
+    """One short per run: everything still waiting moves to at least DEFER_HOURS ahead."""
+    now = _now()
+    floor = now + timedelta(hours=DEFER_HOURS)
+    items = load_queue()
+    changed = False
+    for item in items:
+        if item.get("status") not in ("pending", "deferred_daily_limit"):
+            continue
+        if _parse_due(item.get("next_attempt_at"), now) < floor:
+            item["next_attempt_at"] = floor.isoformat()
+            changed = True
+    if changed:
+        save_queue(items)
+    return items
+
+
+def mark_done(item, short_video_id) -> None:
+    items = load_queue()
+    for entry in items:
+        if entry.get("key") == item.get("key"):
+            entry["status"] = "done"
+            entry["short_video_id"] = short_video_id
+            entry["uploaded_at"] = _now().isoformat()
+    save_queue(items)
+
+
+def defer_item(item, exc) -> None:
+    """Park this short until tomorrow; the file stays queued, nothing is lost."""
+    items = load_queue()
+    for entry in items:
+        if entry.get("key") == item.get("key"):
+            entry["status"] = "deferred_daily_limit"
+            entry["attempts"] = int(entry.get("attempts") or 0) + 1
+            entry["error_reason"] = "uploadLimitExceeded"
+            entry["error_text"] = str(exc)[:500]
+            entry["deferred_at"] = _now().isoformat()
+            entry["next_attempt_at"] = (
+                _now() + timedelta(hours=DEFER_HOURS)
+            ).isoformat()
+    save_queue(items)
+    print(
+        "حد الرفع اليومي على الحساب (uploadLimitExceeded) - الشورت رجع للطابور، "
+        "والمرة الجاية بعد %d ساعة." % DEFER_HOURS
+    )
 
 
 def is_upload_limit_error(exc) -> bool:
@@ -48,51 +175,6 @@ def is_upload_limit_error(exc) -> bool:
         if item.get("reason") == "uploadLimitExceeded":
             return True
     return "exceeded the number of videos" in (error.get("message") or "").lower()
-
-
-def defer_upload(exc, short_path, long_video_id):
-    """Park the short instead of failing: the daily limit resets, the file does not."""
-    now = datetime.now(timezone.utc).replace(microsecond=0)
-    payload = {
-        "status": "deferred_daily_limit",
-        "short_video": str(short_path),
-        "related_long_video_id": long_video_id,
-        "error_reason": "uploadLimitExceeded",
-        "error_text": str(exc)[:500],
-        "deferred_at": now.isoformat(),
-        "next_attempt_at": (now + timedelta(hours=DEFER_HOURS)).isoformat(),
-    }
-    save_json(SHORT_STATE_PATH, payload)
-    print("حد الرفع اليومي على الحساب (uploadLimitExceeded) - الشورت اتحفظ في الطابور "
-          "ومش هيتجرب تاني في نفس التشغيل، والمرة الجاية بعد %d ساعة: %s"
-          % (DEFER_HOURS, payload["next_attempt_at"]))
-    return payload
-
-
-def deferred_short_due():
-    """Return the parked state when its retry time has come, else None."""
-    if not SHORT_STATE_PATH.exists():
-        return None
-    try:
-        state = json.loads(SHORT_STATE_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-    if state.get("status") != "deferred_daily_limit":
-        return None
-    due = state.get("next_attempt_at")
-    if not due:
-        return None
-    try:
-        due_at = datetime.fromisoformat(due)
-    except ValueError:
-        return None
-    if due_at.tzinfo is None:
-        due_at = due_at.replace(tzinfo=timezone.utc)
-    if datetime.now(timezone.utc) < due_at:
-        print("الشورت المؤجل مستني لحد %s - مفيش حاجة تتعمل في التشغيل ده." % due)
-        return None
-    print("موعد إعادة المحاولة وصل (%s) - بنحاول تاني." % due)
-    return state
 
 
 def make_caption_image(text, path):
@@ -181,17 +263,16 @@ def main():
     long_video_id = long_state.get("youtube_video_id")
     if not long_video_id:
         raise ValueError("Long video upload is missing; refusing to publish a teaser")
-    if SHORT_STATE_PATH.exists():
-        try:
-            previous = json.loads(SHORT_STATE_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            previous = {}
-        if previous.get("status") == "deferred_daily_limit" and deferred_short_due() is None:
-            return
     teaser = metadata.get("teaser_script", "").strip()
     if not teaser:
         raise ValueError("Missing teaser_script; refusing to upload a raw crop")
     render_teaser(teaser)
+    enqueue_short(SHORT_VIDEO, long_video_id)
+    item = next_due_short()
+    if item is None:
+        hold_rest_until_next_day()
+        return
+    short_to_upload = Path(item["short_video"])
 
     creds = Credentials.from_authorized_user_info(
         json.loads(os.environ["YT_TOKEN_JSON"]),
@@ -230,18 +311,20 @@ def main():
                 "tags": metadata.get("tags", []) + ["Shorts", "قصص واقعية", "القصة الكاملة"],
                 "categoryId": "24",
             }, "status": status},
-            media_body=MediaFileUpload(str(SHORT_VIDEO), mimetype="video/mp4", resumable=True),
+            media_body=MediaFileUpload(str(short_to_upload), mimetype="video/mp4", resumable=True),
         ).execute()
     except HttpError as exc:
         if is_upload_limit_error(exc):
-            defer_upload(exc, SHORT_VIDEO, long_video_id)
+            defer_item(item, exc)
             return
         raise
     short_id = response["id"]
+    mark_done(item, short_id)
+    hold_rest_until_next_day()
     save_json(SHORT_STATE_PATH, {
         "status": "uploaded", "short_video_id": short_id,
         "related_long_video_id": long_video_id, "episode_id": metadata.get("episode_id"),
-        "episode_number": metadata.get("episode_number"), "video": str(SHORT_VIDEO),
+        "episode_number": metadata.get("episode_number"), "video": str(short_to_upload),
         "scheduled_publish_at": short_scheduled if status["privacyStatus"] == "private" else None,
         "teaser_script": teaser,
     })
