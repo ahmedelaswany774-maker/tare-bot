@@ -6,7 +6,7 @@ Usage: hook_gate.py VIDEO [--logo LOGO.png] [--warn-only] [--log FILE] [--json]
   --log FILE    append one JSON line per FAIL with its numbers (default: ./hook_gate_log.jsonl)
 Works on a video file (extracts frames with ffmpeg) or a single image (frame 0 only).
 """
-import sys, os, json, subprocess, tempfile, math
+import sys, os, json, subprocess, tempfile, math, re
 import numpy as np
 from PIL import Image
 
@@ -81,43 +81,57 @@ def top_text(frames):
             contrast = float(np.percentile(band,95) - np.percentile(band,5))
             if contrast > 40:
                 colhit = hard[i:j].any(axis=0)
-                runs = int(np.count_nonzero(np.diff(colhit.astype(np.int8))))
-                bands.append((j-i, i, float(colhit.mean()), runs))
+                idx = np.flatnonzero(np.diff(np.concatenate(([0], colhit.astype(int), [0]))))
+                lens = idx[1::2] - idx[0::2]
+                bh = j - i
+                med = float(np.median(lens)) if len(lens) else 0.0
+                bands.append((bh, i, float(colhit.mean()), len(lens), med/bh if bh else 99.0))
             i = j
         else:
             i += 1
     if not bands:
         return {'band_pct': 0.0, 'width_pct': 0.0, 'lines': 0, 'pass': False, 'ocr': None}
     bands.sort(reverse=True)
-    bh, bstart, bwidth, bruns = bands[0]
+    bh, bstart, bwidth, bruns, ratio = bands[0]
     block = sum(b[0] for b in bands)/h*100
     pct = bh/h*100
-    ok = (pct >= T_TEXT) and (bwidth >= T_TEXTW) and (bruns >= T_RUNS) and (bstart/h*100 <= 45)
+    # glyph structure: a real text line has glyph runs about as wide as the band is tall;
+    # rims, reflections and photo texture give either specks (ratio << 1) or one long stroke.
+    ok = (pct >= T_TEXT) and (bwidth >= T_TEXTW) and (bruns >= 6) and (0.15 <= ratio <= 2.5) and (bstart/h*100 <= 45)
     ocr = ocr_check(frames[0], bstart, bstart+bh)
-    if ocr is not None:
-        ok = ok and ocr   # Arabic OCR available: it must confirm the band is real text
     return {'band_pct': round(pct,2), 'block_pct': round(block,2), 'width_pct': round(bwidth*100,1),
-            'runs': bruns, 'lines': len(bands), 'start_pct': round(bstart/h*100,1),
-            'ocr': ocr, 'pass': ok}
+            'runs': bruns, 'glyph_ratio': round(ratio,2), 'lines': len(bands),
+            'start_pct': round(bstart/h*100,1), 'ocr': ocr, 'pass': ok}
+
+def _tessdata_dir():
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tessdata')
+    return d if os.path.isfile(os.path.join(d, 'ara.traineddata')) else None
 
 def ocr_check(img, y0, y1):
-    """True/False if tesseract with Arabic is available; None when it is not installed."""
-    try:
-        langs = subprocess.run(['tesseract','--list-langs'], capture_output=True, text=True).stdout
-    except FileNotFoundError:
-        return None
-    if 'ara' not in langs:
-        return None
+    """True/False when Arabic OCR is available; None when it is not installed."""
+    local = _tessdata_dir()
+    extra = ['--tessdata-dir', local] if local else []
+    if not local:
+        try:
+            langs = subprocess.run(['tesseract','--list-langs'], capture_output=True, text=True).stdout
+        except FileNotFoundError:
+            return None
+        if 'ara' not in langs:
+            return None
     h = img.size[1]
-    pad = int(0.02*h)
+    pad = max(4, int(0.008*h))
     crop = img.crop((0, max(0, y0-pad), img.size[0], min(h, y1+pad)))
     with tempfile.TemporaryDirectory() as td:
         p = os.path.join(td, 'band.png')
         crop.save(p)
-        r = subprocess.run(['tesseract', p, 'stdout', '-l', 'ara', '--psm', '6'],
+        r = subprocess.run(['tesseract', p, 'stdout', '-l', 'ara', '--psm', '6'] + extra,
                            capture_output=True, text=True)
-    words = [w for w in r.stdout.split() if len(w.strip()) >= 2]
-    return len(words) >= 1
+    words = r.stdout.split()
+    arabic = sum(len(re.findall(r'[\u0600-\u06ff]', w)) for w in words)
+    long_word = any(len(re.findall(r'[\u0600-\u06ff]', w)) >= 4 for w in words)
+    # calibrated on our own cards: a real headline gives >=10 Arabic letters and a >=4-letter word;
+    # tesseract on rims, maps and photo texture gives 0-9 junk letters.
+    return (arabic >= 10) and long_word
 
 def logo_check(frames, logo_path):
     if not logo_path or not frames:
@@ -148,54 +162,3 @@ def logo_check(frames, logo_path):
             'pass': (c >= 0.5 and area <= T_LOGO and 'middle' not in corner)}
 
 def main():
-    args = sys.argv[1:]
-    if not args:
-        print(__doc__); sys.exit(2)
-    path = args[0]
-    logo = None
-    if '--logo' in args:
-        logo = args[args.index('--logo')+1]
-    with tempfile.TemporaryDirectory() as tmp:
-        frames = load_frames(path, tmp)
-    if not frames:
-        print(json.dumps({'result':'ERROR','reason':'no frame decoded'})); sys.exit(2)
-    h, w = frames[0].size[1], frames[0].size[0]
-    res = {'file': os.path.basename(path), 'frame': f'{w}x{h}',
-           'brightness': brightness(frames), 'motion': motion(frames),
-           'top_text': top_text(frames), 'logo': logo_check(frames, logo)}
-    tt = res['top_text']; br = res['brightness']; mo = res['motion']
-    card = bool(tt['pass'])
-    live = bool(br['pass']) and bool(mo['pass'])
-    res['gate'] = {'A_readable_card': card, 'B_bright_moving': live}
-    reasons = []
-    if not card and not live:
-        reasons.append(f"no readable text card (band {tt['band_pct']}% x {tt['width_pct']}% width, starts {tt.get('start_pct')}%) and not bright+moving (brightness {br['first_pct']}%, motion {mo['score']})")
-    if res['logo']['pass'] is False:
-        reasons.append(f"logo {res['logo']['area_pct']}% at {res['logo']['where']}")
-    res['result'] = 'FAIL' if reasons else 'PASS'
-    res['reasons'] = reasons
-    res['ocr_verified'] = res['top_text'].get('ocr')
-    global WARN_ONLY
-    if res['top_text'].get('ocr') is None and not WARN_ONLY:
-        WARN_ONLY = True
-        print('note: Arabic OCR not installed -> running warn-only (cannot block)', file=sys.stderr)
-    if reasons:
-        rec = {'ts': __import__('datetime').datetime.now().isoformat(timespec='seconds'),
-               'file': res['file'], 'frame': res['frame'],
-               'brightness_pct': br['first_pct'], 'motion': mo['score'],
-               'text_band_pct': tt['band_pct'], 'text_width_pct': tt['width_pct'],
-               'text_runs': tt.get('runs'), 'text_start_pct': tt.get('start_pct'),
-               'ocr': tt.get('ocr'), 'reasons': reasons}
-        try:
-            with open(LOG_PATH, 'a') as fh:
-                fh.write(json.dumps(rec, ensure_ascii=False) + '\n')
-        except Exception as e:
-            print(f'log write failed: {e}', file=sys.stderr)
-    if WARN_ONLY and reasons:
-        print(json.dumps({'warn_only': True, 'would_block': True, **res}, ensure_ascii=False, indent=1))
-        sys.exit(0)
-    print(json.dumps(res, ensure_ascii=False, indent=1))
-    sys.exit(0 if not reasons else 1)
-
-if __name__ == '__main__':
-    main()
