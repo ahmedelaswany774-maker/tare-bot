@@ -49,6 +49,14 @@ TENS = {
 HUNDREDS = {"مئه": 100, "مائه": 100, "مايه": 100, "المئه": 100, "مئتين": 200, "مئتان": 200}
 THOUSANDS = {"الف": 1000, "الاف": 1000, "الالف": 1000, "الفين": 2000, "الفان": 2000}
 
+# أسماء الشهور كما تُكتب في السرد. التاريخ يُطابق كوحدة (يوم + شهر + سنة)،
+# مش رقم رقم: «٢٠ مارس ٢٠٢٣» مش بيتغطّى لأن «عشرين» ظهرت في مكان تاني.
+MONTHS = {
+    "يناير": 1, "فبراير": 2, "مارس": 3, "ابريل": 4, "مايو": 5, "يونيو": 6,
+    "يوليو": 7, "اغسطس": 8, "سبتمبر": 9, "اكتوبر": 10, "نوفمبر": 11, "ديسمبر": 12,
+}
+SPLIT_RE = r"[\s،.:؛«»()\[\]|%\u2194\u066b\u066c-]+"
+
 
 def norm_word(word: str) -> str:
     word = re.sub(r"[\u064b-\u0652\u0640]", "", word)
@@ -68,47 +76,96 @@ def _numeric_value(token: str) -> int | None:
     return None
 
 
-def numbers_in(text: str) -> list[int]:
-    """Every number in the text, digits or spelled, as ints.
+def _tokens(text: str) -> list[str]:
+    """The same tokenization for numbers and for month names."""
+    text = norm_word(text).translate(str.maketrans(DIGITS, "0123456789"))
+    return [t for t in (x.strip() for x in re.split(SPLIT_RE, text)) if t]
+
+
+def numbers_with_positions(text: str) -> list[tuple[int, int, int]]:
+    """Every number in the text as (value, first_token, last_token).
 
     Spelled numbers follow Arabic grammar far enough for what the scripts say:
     unit + و + tens is one number (اثنان وعشرون = 22), thousands + unit + tens is
     one number (الفين وثمانية عشر = 2018), and a complete number ends the run.
+    The token positions are what lets a date be matched as one unit.
     """
-    text = norm_word(text).translate(str.maketrans(DIGITS, "0123456789"))
-    found: list[int] = []
+    toks = _tokens(text)
+    found: list[tuple[int, int, int]] = []
     group: list[int] = []
+    start = 0
 
-    def emit() -> None:
+    def emit(last: int) -> None:
         if group:
-            found.append(sum(group))
+            found.append((sum(group), start, last))
             group.clear()
 
-    for raw in re.split(r"[\s،.:؛«»()\[\]|%\u2194\u066b\u066c-]+", text):
-        token = raw.strip()
-        if not token:
-            continue
+    for idx, token in enumerate(toks):
         if token.isdigit():
-            emit()
-            found.append(int(token))
+            emit(idx - 1)
+            found.append((int(token), idx, idx))
             continue
         cleaned = token
         while len(cleaned) > 1 and cleaned[0] in "وبلفك":
             cleaned = cleaned[1:]
         value = _numeric_value(cleaned)
         if value is None:
-            emit()
+            emit(idx - 1)
             continue
-        if cleaned in TENS and group:
-            group.append(value)
-            emit()
-            continue
+        if not group:
+            start = idx
         if cleaned in TENS:
-            found.append(value)
+            group.append(value)
+            emit(idx)
             continue
         group.append(value)
-    emit()
+    emit(len(toks) - 1)
     return found
+
+
+def numbers_in(text: str) -> list[int]:
+    """Every number in the text, digits or spelled, as ints."""
+    return [v for v, _s, _e in numbers_with_positions(text)]
+
+
+def dates_in(text: str) -> list[dict]:
+    """Every date the text states, as one unit: day (or None) + month + year (or None).
+
+    A month name is a date only together with its numbers: the day is the number
+    touching it on the left, the year the number touching it on the right.
+    """
+    toks = _tokens(text)
+    nums = numbers_with_positions(text)
+    out: list[dict] = []
+    for idx, token in enumerate(toks):
+        cleaned = token
+        while len(cleaned) > 1 and cleaned[0] in "وبلفك":
+            cleaned = cleaned[1:]
+        month = MONTHS.get(cleaned)
+        if month is None:
+            continue
+        day = year = None
+        for value, first, last in nums:
+            if last == idx - 1 and 1 <= value <= 31:
+                day = value
+            if first == idx + 1 and 1900 <= value <= 2100:
+                year = value
+        out.append({"day": day, "month": month, "year": year})
+    return out
+
+
+def date_supported(card_date: dict, spoken_dates: list[dict]) -> bool:
+    """A card date stands only when the narration says the same date, to the same
+    precision: a card that names a day needs the narration to name that day."""
+    for said in spoken_dates:
+        if said["month"] != card_date["month"]:
+            continue
+        if card_date["year"] is not None and said["year"] != card_date["year"]:
+            continue
+        if card_date["day"] is not None and said["day"] != card_date["day"]:
+            continue
+        return True
+    return False
 
 
 def cards_from_notes(notes: str) -> list[str]:
@@ -152,7 +209,17 @@ def main() -> int:
         problems.append("كارت الإفصاح الصوتي مش موجود في الملاحظات.")
 
     said = set(numbers_in(spoken))
+    spoken_dates = dates_in(spoken)
     for card in cards:
+        card_dates = dates_in(card)
+        if card_dates:
+            for cd in card_dates:
+                if not date_supported(cd, spoken_dates):
+                    want = f"{cd['day'] or '—'} / {cd['month']} / {cd['year'] or '—'}"
+                    problems.append(
+                        f"كارت تاريخ بلا سند في السرد: «{card}» — التاريخ (يوم/شهر/سنة) {want} "
+                        f"مش متقال كوحدة في النص المروي.")
+            continue
         nums = numbers_in(card)
         if not nums:
             continue
