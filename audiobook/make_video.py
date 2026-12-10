@@ -69,7 +69,7 @@ for ci,(t,_) in enumerate(chs):
         im.save(f'{W}/s.png')
         z=random.Random(ci*7+k).choice([('min(zoom+0.0006,1.25)','iw/2-(iw/zoom/2)','ih/2-(ih/zoom/2)'),('1.2-0.0006*on','(iw-iw/zoom)*on/%d'%(seg*20),'ih/2-(ih/zoom/2)'),('1.15','(iw-iw/zoom)*(1-on/%d)'%(seg*20),'(ih-ih/zoom)*on/%d'%(seg*20))])
         p=f'{W}/ch/p{ci:02d}_{k:03d}.mp4';parts.append(p)
-        run(['ffmpeg','-y','-loglevel','error','-loop','1','-i',f'{W}/s.png','-vf',f"zoompan=z='{z[0]}':x='{z[1]}':y='{z[2]}':d={int(seg*20)+1}:s=1280x720:fps=20,fade=t=in:d=0.6",'-t',f'{seg:.2f}','-c:v','libx264','-preset','ultrafast','-crf','24','-pix_fmt','yuv420p',p])
+        run(['ffmpeg','-y','-loglevel','error','-loop','1','-i',f'{W}/s.png','-vf',f"zoompan=z='{z[0]}':x='{z[1]}':y='{z[2]}':d={int(seg*20)+1}:s=1280x720:fps=20,fade=t=in:d=0.6",'-t',f'{seg:.2f}','-c:v','libx264','-preset','veryfast','-crf','24','-pix_fmt','yuv420p',p])
     open(f'{W}/v{ci}.txt','w').write(''.join(f"file '{os.path.abspath(p)}'\n" for p in parts))
     run(['ffmpeg','-y','-loglevel','error','-f','concat','-safe','0','-i',f'{W}/v{ci}.txt','-i',f'{W}/ch/a{ci:02d}.wav','-c:v','copy','-c:a','aac','-b:a','96k','-shortest',out])
     for p in parts: os.remove(p)
