@@ -7,6 +7,13 @@ name: Story Bot - Episode Video Production and YouTube Publishing
 # A missing approval or incomplete script is a safe skip.
 
 on:
+  # جدولة ثابتة (أمر المالك 11 Dec 16:58) — مستقلة عن الـwebhook، ٤ مرات يوميًا.
+  # 04:00Z = 06:00 القاهرة · 08:00Z = 10:00 · 12:00Z = 14:00 · 16:00Z = 18:00
+  schedule:
+    - cron: '0 4 * * *'
+    - cron: '0 8 * * *'
+    - cron: '0 12 * * *'
+    - cron: '0 16 * * *'
   workflow_dispatch:
     inputs:
       episode_mode:
