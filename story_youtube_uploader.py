@@ -4,6 +4,7 @@ import base64
 import math
 import time
 import re
+import shutil
 import subprocess
 import asyncio
 import requests
@@ -23,6 +24,9 @@ FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
 FISH_VOICE_ID = os.environ.get("FISH_VOICE_ID", "")
 TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
+# مسار ES-042: صوت جاهز (WAV لكل سطر + timeline.json) بدل أى TTS
+WAV_DIR = os.environ.get("WAV_DIR", "").strip()
+WAV_TIMELINE = os.environ.get("WAV_TIMELINE", "timeline.json").strip()
 XTTS_LANGUAGE = os.environ.get("XTTS_LANGUAGE", "ar")
 PUBLISH_DELAY_MINUTES = int(os.environ.get("PUBLISH_DELAY_MINUTES", "0"))
 DRY_RUN = os.environ.get("DRY_RUN", "").strip().lower() in {"1", "true", "yes", "on"}
@@ -811,6 +815,75 @@ async def _make_audio_edge():
             os.remove("edge_audio_parts.txt")
 
 
+def build_audio_from_wavs(wav_dir, timeline, out_path="story.mp3"):
+    """يبنى story.mp3 من ملفات WAV جاهزة (ES-042) — بدون أى TTS.
+
+    timeline.json: {"lines":[{"index":1,"file":"line_001.wav","start":0.0,"duration":3.4}], "total_duration":...}
+    الفراغات بين الأسطر بتتملى صمت، فالمدة النهائية = آخر start + مدة آخر سطر.
+    """
+    d = Path(wav_dir)
+    if not d.is_dir():
+        raise RuntimeError(f"WAV_DIR مش موجود: {wav_dir}")
+    tl = Path(timeline)
+    lines = []
+    if tl.is_file():
+        data = json.loads(tl.read_text(encoding="utf-8"))
+        for line in data.get("lines") or []:
+            name = line.get("file") or ""
+            p = d / name
+            if not name or not p.is_file():
+                raise RuntimeError(f"timeline.json بيشاور على ملف مش موجود: {name!r}")
+            dur = line.get("duration")
+            if not dur:
+                probe = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration",
+                                        "-of","default=nw=1:nk=1",str(p)],capture_output=True,text=True,check=True)
+                dur = float(probe.stdout.strip() or 0)
+            lines.append({"file": p, "start": float(line.get("start") or 0.0), "duration": float(dur)})
+        lines.sort(key=lambda x: x["start"])
+    else:
+        files = sorted(p for p in d.iterdir() if p.suffix.lower() in (".wav", ".mp3", ".m4a"))
+        if not files:
+            raise RuntimeError(f"مفيش ملفات صوت فى {wav_dir} ومفيش {timeline}")
+        cursor = 0.0
+        for p in files:
+            probe = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration",
+                                    "-of","default=nw=1:nk=1",str(p)],capture_output=True,text=True,check=True)
+            dur = float(probe.stdout.strip() or 0)
+            lines.append({"file": p, "start": cursor, "duration": dur})
+            cursor += dur
+    if not lines:
+        raise RuntimeError("timeline.json مفيهوش أسطر")
+
+    if len(lines) == 1:
+        shutil.copyfile(lines[0]["file"], out_path)
+        return {"lines": 1, "duration": lines[0]["duration"], "mode": "single"}
+
+    work = Path("wav_concat")
+    work.mkdir(exist_ok=True)
+    entries, cursor, silences = [], 0.0, 0
+    for line in lines:
+        gap = line["start"] - cursor
+        if gap > 0.05:
+            sp = work / f"sil_{silences:04d}.wav"
+            silences += 1
+            subprocess.run(["ffmpeg","-y","-loglevel","error","-f","lavfi","-i",
+                            f"anullsrc=r=48000:cl=stereo:d={gap:.3f}","-ar","48000","-ac","2",str(sp)],check=True)
+            entries.append(sp)
+        entries.append(line["file"])
+        cursor = line["start"] + line["duration"]
+    listfile = Path("wav_concat.txt")
+    listfile.write_text("".join(f"file '{p.resolve()}'\n" for p in entries), encoding="utf-8")
+    subprocess.run(["ffmpeg","-y","-loglevel","error","-f","concat","-safe","0","-i",str(listfile),
+                    "-ar","48000","-ac","2","-c:a","libmp3lame","-q:a","2",out_path],check=True)
+    listfile.unlink(missing_ok=True)
+    for p in work.glob("*.wav"):
+        p.unlink()
+    work.rmdir()
+    if not os.path.exists(out_path) or os.path.getsize(out_path) < 1000:
+        raise RuntimeError("ملف story.mp3 الناتج مش صالح")
+    return {"lines": len(lines), "duration": cursor, "mode": "concat+silence", "silences": silences}
+
+
 try:
     if TTS_BACKEND == "xtts":
         _make_audio_xtts()
@@ -821,6 +894,11 @@ try:
 except Exception as e:
     print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
     raise
+
+if WAV_DIR:
+    # صوت ES-042 جاهز: مفيش TTS خالص، ومفيش احتمال نستخدم صوت تانى
+    _wav_info = build_audio_from_wavs(WAV_DIR, WAV_TIMELINE, "story.mp3")
+    print(f"🔊 صوت جاهز من ES-042 (WAV_DIR={WAV_DIR}): {_wav_info}")
 
 normalize_loudness("story.mp3")
 
