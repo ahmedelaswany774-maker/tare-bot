@@ -358,6 +358,21 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-ara
           python -m pip install --quiet numpy pillow
           tesseract --list-langs | grep -qx ara
+      - name: Fetch ready voice package (ES-042) from Drive
+        if: ${{ vars.WAV_DRIVE_FILE_ID != '' }}
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet gdown
+          gdown --id "${{ vars.WAV_DRIVE_FILE_ID }}" -O voice_pkg.zip
+          rm -rf voice_pkg && mkdir -p voice_pkg
+          unzip -o -q voice_pkg.zip -d voice_pkg
+          TL=$(find voice_pkg -name timeline.json | head -1)
+          if [ -z "$TL" ]; then echo "::error::voice package has no timeline.json"; exit 1; fi
+          DIR=$(dirname "$TL")
+          python3 verify_wav_package.py "$DIR" "$TL"
+          echo "WAV_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "WAV_TIMELINE=$TL" >> "$GITHUB_ENV"
+          echo "::notice::voice package ready: $(ls "$DIR" | wc -l) files, timeline=$TL"
       - name: Build episode and publish automatically
         if: steps.preflight.outputs.ready == 'true'
         id: build_draft
