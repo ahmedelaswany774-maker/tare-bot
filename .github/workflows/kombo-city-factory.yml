@@ -17,6 +17,7 @@ on:
           - render_pending
           - publish_latest
         default: prepare_images
+  # جدولة تلقائية مش موجودة بالتصميم — النشر بأمر صريح من صاحب العمل بس.
 
 permissions:
   contents: write
