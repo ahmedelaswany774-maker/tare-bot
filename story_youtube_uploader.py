@@ -1134,22 +1134,84 @@ if not channel_handle or channel_handle.casefold() != expected_handle:
 def _norm_title(value):
     return " ".join((value or "").split()).casefold()
 
-def existing_channel_titles(yt):
+def _probe_duration(path):
+    """مدة الملف المرندر بالثوانى. صفر لو ffprobe فشل."""
+    try:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "default=nw=1:nk=1", path],
+            capture_output=True, text=True, check=True)
+        return float(probe.stdout.strip() or 0)
+    except Exception:
+        return 0.0
+
+
+def _parse_iso_duration(value):
+    match = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$", value or "")
+    if not match:
+        return 0.0
+    hours, minutes, seconds = match.groups()
+    return int(hours or 0) * 3600 + int(minutes or 0) * 60 + float(seconds or 0)
+
+
+def _title_key(value):
+    """عنوان بلا إيموجى ولا ترقيم ولا تشكيل — عشان العنوان اللى اتغيّر شكله يبان."""
+    text = _norm_title(value)
+    text = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F]", " ", text)
+    text = re.sub(r"[^\w\s]", " ", text)
+    return " ".join(text.split())
+
+
+def existing_channel_videos(yt):
+    """{عنوان مطبّع: [مدد الفيديوهات]} لكل فيديو على القناة."""
     details = yt.channels().list(part="contentDetails", mine=True, maxResults=1).execute()
     uploads_id = details["items"][0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    titles, page = set(), None
+    pairs, page = [], None
     while True:
-        resp = yt.playlistItems().list(part="snippet", playlistId=uploads_id, maxResults=50, pageToken=page).execute()
+        resp = yt.playlistItems().list(part="snippet,contentDetails", playlistId=uploads_id, maxResults=50, pageToken=page).execute()
         for it in resp.get("items", []):
-            titles.add(_norm_title(it.get("snippet", {}).get("title", "")))
+            pairs.append((_norm_title(it.get("snippet", {}).get("title", "")), it["contentDetails"]["videoId"]))
         page = resp.get("nextPageToken")
         if not page:
-            return titles
+            break
+    durations = {}
+    ids = [vid for _, vid in pairs]
+    for start in range(0, len(ids), 50):
+        chunk = yt.videos().list(part="contentDetails", id=",".join(ids[start:start + 50])).execute()
+        for item in chunk.get("items", []):
+            durations[item["id"]] = _parse_iso_duration(item["contentDetails"].get("duration", ""))
+    out = {}
+    for title, vid in pairs:
+        out.setdefault(title, []).append(durations.get(vid, 0.0))
+    return out
 
-if _norm_title(video_title[:100]) in existing_channel_titles(youtube):
-    print(f"::warning::Title already exists on the channel, skipping upload: {video_title[:100]}")
+# حارس التكرار: العنوان لوحده، أو عنوان قريب جدًا + نفس المدة (±٣ ث).
+DUP_DURATION_TOLERANCE = 3.0
+DUP_TITLE_SIMILARITY = 0.90
+new_duration = _probe_duration(VIDEO_PATH)
+existing_videos = existing_channel_videos(youtube)
+duplicate_reason = None
+if _norm_title(video_title[:100]) in existing_videos:
+    duplicate_reason = "duplicate_title_on_channel"
+elif new_duration > 0:
+    import difflib
+    new_key = _title_key(video_title[:100])
+    for known_title, known_durations in existing_videos.items():
+        if not known_title:
+            continue
+        close_title = difflib.SequenceMatcher(None, new_key, _title_key(known_title)).ratio() >= DUP_TITLE_SIMILARITY
+        if not close_title:
+            continue
+        if any(abs(d - new_duration) <= DUP_DURATION_TOLERANCE for d in known_durations if d > 0):
+            print(f"::warning::Near-duplicate detected: title {video_title[:60]!r} vs {known_title[:60]!r}, "
+                  f"duration {new_duration:.1f}s matches within {DUP_DURATION_TOLERANCE:.0f}s")
+            duplicate_reason = "duplicate_title_and_duration"
+            break
+
+if duplicate_reason:
+    print(f"::warning::Title already exists on the channel, skipping upload: {video_title[:100]} ({duplicate_reason})")
     episode["disabled"] = True
-    episode["disabled_reason"] = "duplicate_title_on_channel"
+    episode["disabled_reason"] = duplicate_reason
     save_json(SERIES_MANIFEST_PATH, manifest)
     subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
     subprocess.run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], check=True)
