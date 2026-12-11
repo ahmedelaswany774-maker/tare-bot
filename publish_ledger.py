@@ -160,16 +160,32 @@ def _channel(ledger: dict, key: str, gap_hours=None) -> dict:
     return ch
 
 
-def last_occupied(ch: dict):
-    """Latest slot that still holds its time."""
-    times = [_parse(s.get("slot_at")) for s in ch["slots"] if s.get("state") in BLOCKING_STATES]
-    times = [t for t in times if t]
+def last_occupied(ch: dict, now=None):
+    """Latest slot that still holds its time.
+
+    A reservation whose lease expired is a crashed run: its time is free again
+    even if the reaper has not tidied the record yet, so a dead process can
+    never hold a channel hostage.
+    """
+    now = now or _now()
+    times = []
+    for s in ch["slots"]:
+        state = s.get("state")
+        if state not in BLOCKING_STATES:
+            continue
+        if state in ("reserved", "publishing"):
+            exp = _parse(s.get("expires_at"))
+            if exp and exp < now:
+                continue
+        t = _parse(s.get("slot_at"))
+        if t:
+            times.append(t)
     return max(times) if times else None
 
 
 def next_slot(ch: dict, now=None):
     now = now or _now()
-    last = last_occupied(ch)
+    last = last_occupied(ch, now=now)
     if not last:
         return now
     candidate = last + timedelta(hours=float(ch["min_gap_hours"]))
@@ -437,6 +453,28 @@ def _self_test():
         print("PASS: expired lease released")
     except Refused as e:
         print(f"[J] RESULT Refused: {e} -> FAIL, the crash still blocks the slot")
+        ok = False
+
+    print()
+    print("== test 5: an expired lease nobody reaped does not block the channel")
+    store5 = MemoryStore()
+    dead = reserve(wanted_at="2026-12-11T13:30:00Z", channel="quiz", store=store5, lease_minutes=20)
+    _OPEN_LEASES.remove(dead)
+    print(f"[K] crashed lease {dead.lease_id} expired {dead.expires_at}, reaper NOT run")
+    after = _parse(dead.expires_at) + timedelta(minutes=1)
+    ch = store5.data["channels"]["quiz"]
+    lo = last_occupied(ch, now=after)
+    print(f"[K] last occupied time now: {_iso(lo) if lo else 'none (its own slot is ignored)'}")
+    try:
+        nxt = next_slot(ch, now=after)
+        print(f"[K] next free slot: {_iso(nxt)}")
+        if nxt > after + timedelta(minutes=1):
+            print("FAIL: the dead lease still pushed the next slot forward")
+            ok = False
+        else:
+            print("PASS: the dead lease does not hold the channel")
+    except Exception as e:
+        print(f"[K] FAIL: {e}")
         ok = False
 
     print()
