@@ -329,13 +329,6 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-ara
           python -m pip install --quiet numpy pillow
           tesseract --list-langs | grep -qx ara
-      - name: Restore upload throttle
-        uses: actions/cache/restore@v4
-        with:
-          path: .upload_throttle
-          key: upload-throttle-${{ github.run_id }}
-          restore-keys: upload-throttle-
-
       - name: Build episode and publish automatically
         if: steps.preflight.outputs.ready == 'true'
         id: build_draft
@@ -359,16 +352,9 @@ jobs:
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
           DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
-      - name: Save upload throttle
-        if: always()
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: .upload_throttle
-          key: upload-throttle-${{ github.run_id }}
       - name: Upload hook gate log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hook-gate-log
           path: hook_gate_log.jsonl
