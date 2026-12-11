@@ -387,6 +387,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add content/series/real_stories.json content/drafts/fictional_episodes.json
+          # الغلاف المختار بيتكوميت مع الحالة عشان المالك يشوفه قبل النشر (أمر 11 Dec 17:23)
+          if [ -f thumbnail.jpg ]; then git add -f thumbnail.jpg; fi
           if git diff --cached --quiet; then
             echo "No episode history changes to persist."
           else
