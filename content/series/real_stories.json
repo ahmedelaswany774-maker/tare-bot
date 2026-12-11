@@ -1880,7 +1880,7 @@
       ],
       "script_path": "content/drafts/verified_real/episode-59.md",
       "draft_status": "approved_text_final_pending_chatterbox_voice",
-      "draft_word_count": 2354,
+      "draft_word_count": 2400,
       "writer": "أشرف حجازي ES-032",
       "last_updated": "2026-12-11",
       "source_note": "٣ مصادر: اليوم السابع (١٧ مارس ٢٠٢٣ و٢٠ مارس ٢٠٢٣) + فيتو. المصدران بتوع اليوم السابع من نفس الناشر فمش بيزوّدوا استقلالية، بس بيغطوا تفاصيل مش فى فيتو: السكن فى مركز الفشن، وصاحبتها اللى ساعدتها."
@@ -2001,8 +2001,8 @@
         "لا تُضاف أسماء الشقيق ولا مكان القضية، التزامًا بحماية الخصوصية."
       ],
       "script_path": "content/drafts/verified_real/episode-62.md",
-      "draft_status": "accepted_sources_pending_duration_fix",
-      "draft_word_count": 2558,
+      "draft_status": "accepted_sources_pending_chatterbox_voice",
+      "draft_word_count": 2557,
       "writer": "أشرف حجازي ES-032",
       "last_updated": "2026-12-11"
     },
@@ -2117,7 +2117,7 @@
       "published": false,
       "content_type": "verified_real_story",
       "disabled": true,
-      "disabled_reason": "تحت التحقق: هل مقال اليوم السابع (٤ نوفمبر، أحمد عبد الهادى) مستقل عن تقرير برلمانى ولا منقول منه؟ لو منقول تبقى مصدر واحد.",
+      "disabled_reason": "المصادر اتحلّت (برلمانى + أحمد عبد الهادى مستقلين) — مستنية مراجعة صلاح + صوت Chatterbox.",
       "verified_facts": [
         "النزاع بدأ عام 2011 حول نصيب سيدة في منزل والدها بمنشأة الأمراء (برلمانى 3 نوفمبر 2026؛ اليوم السابع).",
         "قدّم الشقيق عقد بيع عرفى مؤرخ 9 نوفمبر 2011، وحصل على حكم بإثبات صحة التوقيع في الدعوى 1710 لسنة 2011 بجلسة 26 أبريل 2012 (برلمانى).",
@@ -2127,7 +2127,7 @@
         "لا تُذكر أسماء الأطراف؛ المصدران لم يذكرا اسم السيدة."
       ],
       "script_path": "content/drafts/verified_real/episode-65.md",
-      "draft_status": "deferred_gemini_error_pending_continuation",
+      "draft_status": "sources_ok_pending_salah_and_chatterbox",
       "draft_word_count": 3319,
       "writer": "أشرف حجازي ES-032",
       "last_updated": "2026-12-11"
