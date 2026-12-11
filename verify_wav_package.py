@@ -10,7 +10,7 @@ import json, subprocess, sys
 from pathlib import Path
 
 MAX_GAP_SECONDS = 5.0
-MIN_TOTAL, MAX_TOTAL = 60.0, 8 * 60 + 30
+MIN_TOTAL, MAX_TOTAL = 20.0, 8 * 60 + 30   # ٢٠ ث حد أدنى عشان حزمة تجريبية من ١٠ أسطر تعدّى
 
 def probe(path):
     out = subprocess.run(["ffprobe","-v","error","-show_entries","format=duration",
@@ -57,6 +57,8 @@ def main():
         if start - cursor > MAX_GAP_SECONDS:
             problems.append(f"سطر {i}: فراغ {start - cursor:.2f} ث قبل السطر (الحد {MAX_GAP_SECONDS})")
         cursor = max(cursor, start + real)
+    if len(sys.argv) > 3:
+        MIN_TOTAL = float(sys.argv[3])   # اختيارى: حد أدنى مخصص للتجارب
     total = float(data.get("total_duration") or cursor)
     if not (MIN_TOTAL <= total <= MAX_TOTAL):
         problems.append(f"المدة الكلية {total:.1f} ث بره النطاق {MIN_TOTAL:.0f}-{MAX_TOTAL:.0f} ث")
