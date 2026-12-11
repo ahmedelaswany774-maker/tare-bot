@@ -42,7 +42,8 @@ permissions:
   issues: write
 
 concurrency:
-  group: story-bot-draft-builder
+  # one queue per channel: two runs on the same channel never overlap
+  group: story-bot-rowat
   cancel-in-progress: false
 
 jobs:
@@ -347,13 +348,13 @@ jobs:
           TTS_BACKEND: fish
           VOICE_REFERENCE_PATH: voice_reference.wav
           XTTS_LANGUAGE: ar
-          PUBLISH_DELAY_MINUTES: '0'
+          PUBLISH_DELAY_MINUTES: ${{ vars.PUBLISH_DELAY_MINUTES || '240' }}
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
           DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
       - name: Upload hook gate log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hook-gate-log
           path: hook_gate_log.jsonl

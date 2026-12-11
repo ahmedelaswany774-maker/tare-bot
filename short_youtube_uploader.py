@@ -15,6 +15,8 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
+import publish_gate
+
 METADATA_PATH = Path(os.environ.get("METADATA_PATH", "story_metadata.json"))
 STATE_PATH = Path(os.environ.get("STATE_PATH", "upload_state.json"))
 SHORT_STATE_PATH = Path("short_state.json")
@@ -23,6 +25,9 @@ SHORT_VIDEO = Path("story_short.mp4")
 VOICE_FILE = Path("teaser_voice.mp3")
 CAPTION_DIR = Path("teaser_captions")
 MAX_SECONDS = int(os.environ.get("SHORT_MAX_SECONDS", "50"))
+# Teaser delay after the full episode goes public. Was a hardcoded 15 minutes,
+# which produced a publish every 15 minutes on the same channel.
+TEASER_DELAY_MINUTES = int(os.environ.get("SHORT_TEASER_DELAY_MINUTES", "240"))
 WIDTH, HEIGHT = 1080, 1920
 
 
@@ -139,17 +144,24 @@ def main():
         "هذا مقطع تشويقي ولا يكشف نهاية القصة.\n\n"
         f"المصادر:\n{source_lines}\n\n#قصص_واقعية #قصص_حقيقية #Shorts"
     )
+    channel_id = publish_gate.verified_channel_id(youtube)
     scheduled = long_state.get("scheduled_publish_at")
     short_scheduled = None
     status = {"privacyStatus": "public", "selfDeclaredMadeForKids": False}
     if scheduled:
         dt = datetime.fromisoformat(scheduled.replace("Z", "+00:00"))
-        # Let the full episode become public first, then release its teaser 15 minutes later.
-        teaser_dt = dt + __import__("datetime").timedelta(minutes=15)
+        # Let the full episode become public first, then release its teaser after
+        # SHORT_TEASER_DELAY_MINUTES (default 240 = 4h), moved forward if the channel
+        # already has a publish inside the minimum gap.
+        teaser_dt = dt + __import__("datetime").timedelta(minutes=TEASER_DELAY_MINUTES)
+        teaser_dt, gate = publish_gate.next_allowed_slot(youtube, channel_id, teaser_dt)
+        print(f"::notice::Teaser publish gate: last={gate['last_published']} "
+              f"scheduled={gate['scheduled']} -> {teaser_dt.isoformat()} moved={gate['moved']}")
         if teaser_dt > datetime.now(timezone.utc):
             short_scheduled = teaser_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
             status = {"privacyStatus": "private", "selfDeclaredMadeForKids": False, "publishAt": short_scheduled}
 
+    publish_gate.throttle_upload(channel_id)
     response = youtube.videos().insert(
         part="snippet,status",
         body={"snippet": {
