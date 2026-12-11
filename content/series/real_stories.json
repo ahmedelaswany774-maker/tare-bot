@@ -1992,7 +1992,7 @@
       "published": false,
       "content_type": "verified_real_story",
       "disabled": true,
-      "disabled_reason": "تحت التحقق: هل مصدر إرم نيوز مستقل عن اليوم السابع ولا إعادة نشر؟ (نفس معيار صوت الأمة)",
+      "disabled_reason": "تحت التصحيح: تشيل «مدة الحبس ٦ شهور» لأنها من إرم نيوز لوحدها (معيار المصادر، ١١ ديسمبر). المصدران مقبولين.",
       "verified_facts": [
         "قالت سمية عبد الرازق إن شقيقها الأكبر رفض إعطاءها وشقيقاتها الأربع ميراثهن الشرعى بعد وفاة الأب والأم (إرم نيوز 8 سبتمبر 2018؛ مصراوى).",
         "ذكرت أن المحكمة رفضت دعواها في المرة الأولى، وقبلتها في المرة الثانية وحكمت على شقيقها بالحبس ستة أشهر (إرم نيوز).",
@@ -2001,7 +2001,7 @@
         "لا تُضاف أسماء الشقيق ولا مكان القضية، التزامًا بحماية الخصوصية."
       ],
       "script_path": "content/drafts/verified_real/episode-62.md",
-      "draft_status": "deferred_gemini_error_pending_continuation",
+      "draft_status": "accepted_sources_pending_duration_fix",
       "draft_word_count": 2558,
       "writer": "أشرف حجازي ES-032",
       "last_updated": "2026-12-11"
