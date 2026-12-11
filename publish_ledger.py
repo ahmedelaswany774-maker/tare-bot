@@ -65,6 +65,26 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def _master_record(master):
+    """The master this upload came from: a path, or a dict with file/sha256/commit."""
+    if master is None:
+        return None
+    if isinstance(master, dict):
+        return dict(master)
+    return {"ref": str(master)}
+
+
+def _qa(result, detail=None, at=None):
+    """A QA result: 'pass' / 'fail' / 'not_run', or a dict kept as given."""
+    if result is None:
+        return None
+    if isinstance(result, dict):
+        rec = dict(result)
+        rec.setdefault("at", _iso(at or _now()))
+        return rec
+    return {"result": str(result), "at": _iso(at or _now()), "detail": detail}
+
+
 def empty_ledger() -> dict:
     return {"version": 1, "updated_at": _iso(_now()), "channels": {}, "history": []}
 
@@ -193,7 +213,8 @@ def next_slot(ch: dict, now=None):
 
 
 def reserve(wanted_at=None, channel=None, gap_hours=None, lease_minutes=DEFAULT_LEASE_MINUTES,
-            store=None, max_attempts=3, max_shift_minutes=MAX_SHIFT_MINUTES, log=None):
+            store=None, max_attempts=3, max_shift_minutes=MAX_SHIFT_MINUTES, log=None,
+            actor=None, master=None):
     """Reserve the earliest slot at or after `wanted_at`. Raises Refused / Conflict."""
     store = store or GitHubContentsStore()
     channel = channel or os.environ.get("PUBLISH_CHANNEL", "default")
@@ -216,9 +237,9 @@ def reserve(wanted_at=None, channel=None, gap_hours=None, lease_minutes=DEFAULT_
         ch["slots"].append({
             "slot_at": _iso(slot), "state": "reserved", "video_id": None,
             "wanted_at": _iso(wanted) if wanted else _iso(_now()),
-            "by": os.environ.get("PUBLISH_ACTOR", "unknown"),
+            "by": actor or os.environ.get("PUBLISH_ACTOR", "unknown"),
             "at": _iso(_now()), "lease_id": lease_id, "expires_at": _iso(expires),
-            "reason": None,
+            "reason": None, "master": _master_record(master), "qa": {},
         })
         ch["slots"].sort(key=lambda s: s.get("slot_at") or "")
         ledger["updated_at"] = _iso(_now())
@@ -241,7 +262,8 @@ def reserve(wanted_at=None, channel=None, gap_hours=None, lease_minutes=DEFAULT_
     raise Conflict("exhausted attempts")
 
 
-def _set_state(lease: Lease, state: str, video_id=None, reason=None, attempts=4, log=None):
+def _set_state(lease: Lease, state: str, video_id=None, reason=None, attempts=4, log=None,
+               extra=None):
     say = log or (lambda m: None)
     for attempt in range(1, attempts + 1):
         ledger, sha = lease.store.read()
@@ -257,6 +279,9 @@ def _set_state(lease: Lease, state: str, video_id=None, reason=None, attempts=4,
         hit["reason"] = reason
         if video_id:
             hit["video_id"] = video_id
+        for key, value in (extra or {}).items():
+            if value is not None:
+                hit[key] = value
         if state in ("published", "released"):
             hit["lease_id_closed"] = hit.get("lease_id")
             hit["lease_id"] = None
@@ -280,14 +305,48 @@ def _set_state(lease: Lease, state: str, video_id=None, reason=None, attempts=4,
     raise Conflict(f"could not mark {lease.lease_id} {state} after {attempts} attempts")
 
 
-def finish(lease: Lease, video_id: str, log=None):
-    """The upload landed: the slot becomes published and holds its time forever."""
-    return _set_state(lease, "published", video_id=video_id, log=log)
+def finish(lease: Lease, video_id: str, qa_pixels=None, qa_gate=None, master=None, log=None):
+    """The upload landed: the slot becomes published and holds its time forever.
+
+    A published slot always carries `by`, `master` and both QA results. When a
+    caller passes no QA result the slot says `not_recorded` instead of staying
+    silent: an upload whose QA nobody recorded has to be visible as such.
+    """
+    extra = {}
+    master_rec = _master_record(master)
+    if master_rec is not None:
+        extra["master"] = master_rec
+    current = {}
+    for slot in _channel(lease._ledger, lease.channel)["slots"]:
+        if slot.get("lease_id") == lease.lease_id:
+            current = slot
+            break
+    qa = dict(current.get("qa") or {})
+    if qa_pixels is not None:
+        qa["pixels"] = _qa(qa_pixels)
+    if qa_gate is not None:
+        qa["gate"] = _qa(qa_gate)
+    qa.setdefault("pixels", {"result": "not_recorded", "at": _iso(_now())})
+    qa.setdefault("gate", {"result": "not_recorded", "at": _iso(_now())})
+    extra["qa"] = qa
+    return _set_state(lease, "published", video_id=video_id, log=log, extra=extra)
 
 
 def release(lease: Lease, reason="failed", log=None):
     """The upload failed: free the time so the next writer can use it."""
     return _set_state(lease, "released", reason=reason, log=log)
+
+
+def find_video(video_id: str, store=None):
+    """Who published this video, from which master, with what QA. None if absent."""
+    ledger, _ = (store or GitHubContentsStore()).read()
+    for key, ch in ledger.get("channels", {}).items():
+        for slot in ch.get("slots", []):
+            if slot.get("video_id") == video_id:
+                rec = dict(slot)
+                rec["channel"] = key
+                return rec
+    return None
 
 
 def reap(store=None, now=None, log=None):
@@ -478,6 +537,36 @@ def _self_test():
         ok = False
 
     print()
+    print("== test 6: every published slot says who / from which master / with what QA")
+    store6 = MemoryStore()
+    os.environ["PUBLISH_ACTOR"] = "ES-046"
+    lease6 = reserve(wanted_at="2026-12-11T13:30:00Z", channel="stories", store=store6,
+                     master={"file": "bebo-episode-master.mp4", "sha256": "07db1120", "commit": "035289b"})
+    finish(lease6, video_id="PkL63h6wOTQ", qa_pixels="pass", qa_gate="fail")
+    rec = find_video("PkL63h6wOTQ", store=store6)
+    print("[L] " + json.dumps({k: rec.get(k) for k in ("channel", "slot_at", "state", "by", "video_id", "master", "qa")}, ensure_ascii=False))
+    if not (rec.get("by") == "ES-046" and rec.get("master", {}).get("commit") == "035289b"
+            and rec["qa"]["pixels"]["result"] == "pass" and rec["qa"]["gate"]["result"] == "fail"
+            and rec["qa"]["pixels"].get("at")):
+        print("FAIL: the slot does not carry who/master/qa")
+        ok = False
+    else:
+        print("PASS: who, master and both QA results are on the slot, each with a time")
+
+    print()
+    print("== test 7: a published slot with no QA recorded says so")
+    store7 = MemoryStore()
+    lease7 = reserve(wanted_at="2026-12-11T13:30:00Z", channel="stories", store=store7)
+    finish(lease7, video_id="noqa123")
+    rec7 = find_video("noqa123", store=store7)
+    print("[M] qa=" + json.dumps(rec7.get("qa"), ensure_ascii=False) + " by=" + str(rec7.get("by")))
+    if rec7["qa"]["pixels"]["result"] == "not_recorded" and rec7["qa"]["gate"]["result"] == "not_recorded":
+        print("PASS: silence is recorded as not_recorded, not hidden")
+    else:
+        print("FAIL: missing QA was hidden")
+        ok = False
+
+    print()
     print("SELF-TEST", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 
@@ -488,6 +577,12 @@ def main(argv):
     if "--reap" in argv:
         reap(log=print)
         return 0
+    if "--who" in argv:
+        video_id = argv[argv.index("--who") + 1]
+        rec = find_video(video_id)
+        print(json.dumps(rec, ensure_ascii=False, indent=2) if rec
+              else f"{video_id}: not in the ledger")
+        return 0 if rec else 1
     print(__doc__)
     return 2
 
