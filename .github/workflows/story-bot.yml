@@ -43,7 +43,7 @@ permissions:
 
 concurrency:
   # one queue per channel: two runs on the same channel never overlap
-  group: story-bot-${{ inputs.channel || 'rowat' }}
+  group: story-bot-rowat
   cancel-in-progress: false
 
 jobs:
@@ -355,7 +355,7 @@ jobs:
           TTS_BACKEND: fish
           VOICE_REFERENCE_PATH: voice_reference.wav
           XTTS_LANGUAGE: ar
-          PUBLISH_DELAY_MINUTES: '0'
+          PUBLISH_DELAY_MINUTES: '240'
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
           DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
