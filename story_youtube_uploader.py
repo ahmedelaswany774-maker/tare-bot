@@ -12,6 +12,8 @@ import edge_tts
 from moviepy import VideoFileClip, concatenate_videoclips, AudioFileClip
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
+
+import publish_gate
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request
 
@@ -1166,9 +1168,11 @@ full_description = f"{description}\n\n{AI_DISCLOSURE}\n\nالمصادر:\n{sourc
 scheduled_publish_at = None
 privacy_status = "public"
 if PUBLISH_DELAY_MINUTES > 0:
-    scheduled_publish_at = (
-        datetime.now(timezone.utc) + timedelta(minutes=PUBLISH_DELAY_MINUTES)
-    ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    _wanted = datetime.now(timezone.utc) + timedelta(minutes=PUBLISH_DELAY_MINUTES)
+    _slot, _gate = publish_gate.next_allowed_slot(youtube, channel["id"], _wanted)
+    print(f"::notice::Publish gate: last={_gate['last_published']} scheduled={_gate['scheduled']} "
+          f"wanted={_gate['requested']} -> {_slot.isoformat()} moved={_gate['moved']}")
+    scheduled_publish_at = _slot.replace(microsecond=0).isoformat().replace("+00:00", "Z")
     privacy_status = "private"
 
 if DRY_RUN:
@@ -1223,6 +1227,7 @@ upload_body = {
 }
 THUMBNAIL_FILE = _resolve_episode_thumbnail(episode, METADATA_PATH)
 
+publish_gate.throttle_upload(channel["id"])
 request = youtube.videos().insert(
     part="snippet,status",
     body=upload_body,
