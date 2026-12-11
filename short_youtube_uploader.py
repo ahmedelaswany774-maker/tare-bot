@@ -15,6 +15,8 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaFileUpload
 
+import publish_ledger
+
 METADATA_PATH = Path(os.environ.get("METADATA_PATH", "story_metadata.json"))
 STATE_PATH = Path(os.environ.get("STATE_PATH", "upload_state.json"))
 SHORT_STATE_PATH = Path("short_state.json")
@@ -150,6 +152,7 @@ def main():
             short_scheduled = teaser_dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
             status = {"privacyStatus": "private", "selfDeclaredMadeForKids": False, "publishAt": short_scheduled}
 
+    lease = publish_ledger.reserve(wanted_at=short_scheduled)
     response = youtube.videos().insert(
         part="snippet,status",
         body={"snippet": {
@@ -160,6 +163,7 @@ def main():
         media_body=MediaFileUpload(str(SHORT_VIDEO), mimetype="video/mp4", resumable=True),
     ).execute()
     short_id = response["id"]
+    publish_ledger.finish(lease, video_id=short_id)
     save_json(SHORT_STATE_PATH, {
         "status": "uploaded", "short_video_id": short_id,
         "related_long_video_id": long_video_id, "episode_id": metadata.get("episode_id"),
