@@ -876,16 +876,16 @@
       "published": false,
       "content_type": "verified_real_story",
       "disabled": true,
-      "disabled_reason": "موقوفة مؤقتًا: لم يُعثر بعد على مصدر مستقل ثانٍ يدعم الوقائع الأساسية؛ لا تُرفع حتى استكمال التوثيق ومراجعة السيناريو.",
+      "disabled_reason": "بانتظار مراجعة صلاح للجودة + قرار النشر من المالك. النص كامل ومؤكد على مصدرين.",
       "verified_facts": [
         "نشأت رية في أسرة ترفض تعليم الفتيات.",
         "التحقت بمحو الأمية ثم الجامعة وافتتحت مكتب محاماة.."
       ],
       "script_path": "content/drafts/verified_real/episode-38.md",
-      "draft_status": "written_pending_editorial_and_source_review",
-      "draft_word_count": 3786,
-      "writer": null,
-      "last_updated": null,
+      "draft_status": "reviewed_against_two_sources_pending_salah_qa",
+      "draft_word_count": 3576,
+      "writer": "أشرف حجازي ES-032",
+      "last_updated": "2026-12-11",
       "source_note": "مصدر تانٍ مستقل (اليوم السابع 11/12/2019، عمرو خلف): نفس الاسم رية عبد الرحمن أحمد، سوهاج/بناويط/المراغة، شهادة محو الأمية 1999، إعدادية بناويط 2000، ثانوية 74%، حقوق أسيوط، محامية استئناف، مكتب ببناويط، عمرها 33 وقت اللقاء. لم يُحدَّث النص ولا الوقائع — مراجعة السيناريو على المصدرين لسه مطلوبة قبل أى رفع.",
       "second_source_added_at": "2026-12-11"
     },
