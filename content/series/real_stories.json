@@ -2117,7 +2117,7 @@
       "published": false,
       "content_type": "verified_real_story",
       "disabled": true,
-      "disabled_reason": "المصادر اتحلّت (برلمانى + أحمد عبد الهادى مستقلين) — مستنية مراجعة صلاح + صوت Chatterbox.",
+      "disabled_reason": "مستنية مراجعة صلاح النهائية + صوت Chatterbox. المصادر مقبولة (برلمانى + أحمد عبد الهادى).",
       "verified_facts": [
         "النزاع بدأ عام 2011 حول نصيب سيدة في منزل والدها بمنشأة الأمراء (برلمانى 3 نوفمبر 2026؛ اليوم السابع).",
         "قدّم الشقيق عقد بيع عرفى مؤرخ 9 نوفمبر 2011، وحصل على حكم بإثبات صحة التوقيع في الدعوى 1710 لسنة 2011 بجلسة 26 أبريل 2012 (برلمانى).",
@@ -2127,8 +2127,8 @@
         "لا تُذكر أسماء الأطراف؛ المصدران لم يذكرا اسم السيدة."
       ],
       "script_path": "content/drafts/verified_real/episode-65.md",
-      "draft_status": "sources_ok_pending_salah_and_chatterbox",
-      "draft_word_count": 3319,
+      "draft_status": "salah_legal_review_done_pending_chatterbox_voice",
+      "draft_word_count": 2840,
       "writer": "أشرف حجازي ES-032",
       "last_updated": "2026-12-11"
     }
