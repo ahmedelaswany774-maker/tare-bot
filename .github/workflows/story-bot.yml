@@ -153,6 +153,24 @@ jobs:
         if: steps.preflight.outputs.ready != 'true'
         run: |
           echo "::warning::No episode meets the production gate (verified facts and a complete 2400+ word script). Rendering and publishing are skipped."
+      - name: Rebuild the duplicate catalogue from the API
+        # A catalogue is a snapshot, not a source. A gate that checks against the
+        # day the file was written answers "free" about a title that went up
+        # yesterday. So it is pulled live, every render, and a pull that fails
+        # stops the run: a stale catalogue is worse than none.
+        if: steps.preflight.outputs.ready == 'true'
+        env:
+          YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+        run: |
+          set +e
+          python3 gates/build_catalog.py --out gates/dup_catalog.json
+          CODE=$?
+          if [ $CODE -ne 0 ]; then
+            echo "::error::The duplicate catalogue could not be rebuilt (exit $CODE). Render blocked."
+            exit 2
+          fi
       - name: Topic gate - refuse a duplicate before any render
         # Owner order 12 Dec 10:38: the duplicate check is a gate, not advice.
         # exit 12 = the topic is already on one of our channels -> no render.
