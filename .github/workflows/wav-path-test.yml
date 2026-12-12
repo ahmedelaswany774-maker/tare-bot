@@ -56,7 +56,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet gdown
-          gdown --id "$PKG" -O pkg.zip
+          gdown "https://drive.google.com/uc?id=$PKG" -O pkg.zip
           rm -rf pkg && mkdir -p pkg
           unzip -oq pkg.zip -d pkg
           TL=$(find pkg -name timeline.json | head -1)
