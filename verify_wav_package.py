@@ -57,11 +57,14 @@ def main():
         if start - cursor > MAX_GAP_SECONDS:
             problems.append(f"سطر {i}: فراغ {start - cursor:.2f} ث قبل السطر (الحد {MAX_GAP_SECONDS})")
         cursor = max(cursor, start + real)
+    # اسم محلى مختلف: لو استخدمنا MIN_TOTAL هنا بقى متغير محلى للدالة كلها،
+    # والفرع اللى مش بيتنفّذ بيسيبها غير معرّفة → UnboundLocalError على أى حزمة عادية.
+    min_total = MIN_TOTAL
     if len(sys.argv) > 3:
-        MIN_TOTAL = float(sys.argv[3])   # اختيارى: حد أدنى مخصص للتجارب
+        min_total = float(sys.argv[3])   # اختيارى: حد أدنى مخصص للتجارب
     total = float(data.get("total_duration") or cursor)
-    if not (MIN_TOTAL <= total <= MAX_TOTAL):
-        problems.append(f"المدة الكلية {total:.1f} ث بره النطاق {MIN_TOTAL:.0f}-{MAX_TOTAL:.0f} ث")
+    if not (min_total <= total <= MAX_TOTAL):
+        problems.append(f"المدة الكلية {total:.1f} ث بره النطاق {min_total:.0f}-{MAX_TOTAL:.0f} ث")
     print(f"أسطر: {len(lines)} · مدة كلية: {total:.1f} ث · مجلد: {d}")
     if problems:
         for p in problems:
