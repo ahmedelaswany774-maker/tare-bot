@@ -911,7 +911,21 @@ else:
         raise
     print(f"🔊 صوت جاهز من ES-042 (WAV_DIR={WAV_DIR}): {_wav_info}")
 
-normalize_loudness("story.mp3")
+if WAV_DIR:
+    # وضع الصوت الجاهز (ES-042/ES-049): الملفات متطبَّعة أصلاً على -16 LUFS لكل سطر،
+    # فمعايرة تانية على الماستر المجمّع = تطبيع مزدوج: الصوت بيتخنق والفرق بيبان.
+    # بنقيس بس عشان نعرف الفايل فين من السبيتش، ومابنلمسوش.
+    try:
+        _probe = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-nostats", "-i", "story.mp3",
+             "-af", "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
+            capture_output=True, text=True, check=True).stderr
+        _p = json.loads(_probe[_probe.rindex("{"): _probe.rindex("}") + 1])
+        print(f"🔎 قياس فقط (من غير معايرة): {_p.get('input_i')} LUFS · ذروة {_p.get('input_tp')} dBTP")
+    except Exception as _exc:
+        print(f"::warning::تعذر قياس اللودنس فى وضع WAV ({_exc}) — الملف اتساب زى ما هو.")
+else:
+    normalize_loudness("story.mp3")
 
 audio_clip = AudioFileClip("story.mp3")
 target_duration = audio_clip.duration
