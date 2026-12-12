@@ -881,23 +881,34 @@ def build_audio_from_wavs(wav_dir, timeline, out_path="story.mp3"):
     work.rmdir()
     if not os.path.exists(out_path) or os.path.getsize(out_path) < 1000:
         raise RuntimeError("ملف story.mp3 الناتج مش صالح")
-    return {"lines": len(lines), "duration": cursor, "mode": "concat+silence", "silences": silences}
+    # المدة من الملف نفسه، مش من الجمع: الجمع كان بيرجّع 2.8 والملف 3.74، والرندر
+    # لو خد المدة من الـreturn آخر 0.9 ثانية من الصوت بتتقطع.
+    real = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                           "-of", "default=nw=1:nk=1", out_path],
+                          capture_output=True, text=True, check=True)
+    real_duration = float(real.stdout.strip() or 0) or cursor
+    return {"lines": len(lines), "duration": real_duration, "timeline_duration": cursor,
+            "mode": "concat+silence", "silences": silences}
 
-
-try:
-    if TTS_BACKEND == "xtts":
-        _make_audio_xtts()
-    elif TTS_BACKEND == "edge":
-        asyncio.run(_make_audio_edge())
-    else:
-        _make_audio_fish()
-except Exception as e:
-    print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
-    raise
 
 if WAV_DIR:
-    # صوت ES-042 جاهز: مفيش TTS خالص، ومفيش احتمال نستخدم صوت تانى
+    # صوت ES-042 جاهز: مفيش TTS خالص، ومفيش احتمال نستخدم صوت تانى.
+    # لازم يتنفّذ قبل بلوك الـTTS ومش بعده: الأول كان بيشتغل بعد Fish، فالحلقة
+    # كانت بتنادى Fish وتدفع تمنه وتاخد خطر الترخيص، وبعدين الـWAV يكتب فوق الملف.
+    # والأسوأ: لو Fish وقع، الـraise كان بيقتل الـrun قبل ما الـWAV يشتغل أصلاً.
     _wav_info = build_audio_from_wavs(WAV_DIR, WAV_TIMELINE, "story.mp3")
+    print(f"🔊 صوت جاهز (WAV_DIR={WAV_DIR}) — مفيش TTS: {_wav_info}")
+else:
+    try:
+        if TTS_BACKEND == "xtts":
+            _make_audio_xtts()
+        elif TTS_BACKEND == "edge":
+            asyncio.run(_make_audio_edge())
+        else:
+            _make_audio_fish()
+    except Exception as e:
+        print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
+        raise
     print(f"🔊 صوت جاهز من ES-042 (WAV_DIR={WAV_DIR}): {_wav_info}")
 
 normalize_loudness("story.mp3")
