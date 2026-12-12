@@ -911,19 +911,54 @@ else:
         raise
     print(f"🔊 صوت جاهز من ES-042 (WAV_DIR={WAV_DIR}): {_wav_info}")
 
+def _measure_loudness(path):
+    out = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-nostats", "-i", path,
+         "-af", "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
+        capture_output=True, text=True, check=True).stderr
+    return json.loads(out[out.rindex("{"): out.rindex("}") + 1])
+
+
+def apply_single_gain(path="story.mp3", target_lufs=TARGET_LUFS, peak_ceiling=-1.0):
+    """رفع واحد ثابت للماستر المجمّع لحد معيار القناة — من غير أى معالجة ديناميكية.
+
+    حزمة ES-042/ES-049 بتتطبّع سطر سطر، لكن الفراغات بين الأسطر بتنزّل متوسط
+    الماستر المجمّع (قِيس: -18.27 LUFS). الفرق بين الأسطر بيفضل زى ما هو — إحنا
+    بنرفع الماستر كله، مش بنسوّى الأسطر. لو الذروة عدّت السقف بعد الـgain،
+    الـgain بيتقلّل للمقدار اللى يخليها على السقف بالظبط.
+    """
+    m = _measure_loudness(path)
+    measured_i, measured_tp = float(m["input_i"]), float(m["input_tp"])
+    gain = max(0.0, target_lufs - measured_i)
+    if measured_tp + gain > peak_ceiling:
+        gain = max(0.0, peak_ceiling - measured_tp)
+        capped = True
+    else:
+        capped = False
+    if gain <= 0.01:
+        print(f"🔎 الصوت على المعيار أصلاً ({measured_i} LUFS) — مفيش gain.")
+        return {"gain_db": 0.0, "measured_lufs": measured_i, "measured_tp": measured_tp}
+    out = path + ".gain.mp3"
+    subprocess.run(["ffmpeg", "-y", "-hide_banner", "-nostats", "-i", path,
+                    "-af", f"volume={gain:.2f}dB", "-c:a", "libmp3lame", "-q:a", "2", out],
+                   capture_output=True, text=True, check=True)
+    os.replace(out, path)
+    after = _measure_loudness(path)
+    print(f"🎚️ gain واحد {gain:.2f} dB (من غير limiter)"
+          f"{' — مقلّل عشان الذروة' if capped else ''}: "
+          f"{measured_i} → {after['input_i']} LUFS · ذروة {after['input_tp']} dBTP")
+    return {"gain_db": round(gain, 2), "measured_lufs": measured_i,
+            "after_lufs": float(after["input_i"]), "after_tp": float(after["input_tp"]),
+            "peak_capped": capped}
+
+
 if WAV_DIR:
-    # وضع الصوت الجاهز (ES-042/ES-049): الملفات متطبَّعة أصلاً على -16 LUFS لكل سطر،
-    # فمعايرة تانية على الماستر المجمّع = تطبيع مزدوج: الصوت بيتخنق والفرق بيبان.
-    # بنقيس بس عشان نعرف الفايل فين من السبيتش، ومابنلمسوش.
+    # وضع الصوت الجاهز (ES-042/ES-049): ممنوع loudnorm تانى — ده تطبيع مزدوج.
+    # بس gain واحد للوصول لمعيار القناة، من غير limiter ومن غير أى معالجة ديناميكية.
     try:
-        _probe = subprocess.run(
-            ["ffmpeg", "-hide_banner", "-nostats", "-i", "story.mp3",
-             "-af", "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
-            capture_output=True, text=True, check=True).stderr
-        _p = json.loads(_probe[_probe.rindex("{"): _probe.rindex("}") + 1])
-        print(f"🔎 قياس فقط (من غير معايرة): {_p.get('input_i')} LUFS · ذروة {_p.get('input_tp')} dBTP")
+        _gain_info = apply_single_gain("story.mp3")
     except Exception as _exc:
-        print(f"::warning::تعذر قياس اللودنس فى وضع WAV ({_exc}) — الملف اتساب زى ما هو.")
+        print(f"::warning::تعذر ضبط الـgain فى وضع WAV ({_exc}) — الملف اتساب زى ما هو.")
 else:
     normalize_loudness("story.mp3")
 
