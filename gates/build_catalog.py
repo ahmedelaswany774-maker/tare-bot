@@ -70,10 +70,66 @@ def api(path, params, at):
         die('%s failed: %s' % (path, exc))
 
 
+
+# Public RSS feed per channel. No credentials, read-only by nature: a feed cannot
+# upload anything. It carries the channel's most recent uploads, which is exactly
+# the window a duplicate check cares about. The committed catalogue stays as
+# history; the feed refreshes the recent edge of every channel.
+CHANNELS = [
+    ('قصص واقعيه', 'UCfqsWjDgOICGKo3WJnzn16Q'),
+    ('الملف ٧١', 'UCjq7jtUdNOGSVWmflzZ-DNg'),
+    ('تقني', 'UCn_cJbdVN5L9KDKT8_MxZ8A'),
+    ('حكايات جدو', 'UCkaHbGTrjmtCrmoyQaz2z5A'),
+    ('اختبر نفسك', 'UCFF3wt0qEKouJmeE84Av9kw'),
+]
+
+
+def rss_entries(channel_name, channel_id):
+    import re
+    url = 'https://www.youtube.com/feeds/videos.xml?channel_id=' + channel_id
+    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (compatible; dup-catalog/1.0)'})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        xml = r.read().decode('utf-8', 'replace')
+    out = []
+    for block in re.findall(r'<entry>.*?</entry>', xml, re.S):
+        vid = re.search(r'<yt:videoId>(.*?)</yt:videoId>', block)
+        title = re.search(r'<title>(.*?)</title>', block, re.S)
+        pub = re.search(r'<published>(.*?)</published>', block)
+        if not (vid and title):
+            continue
+        out.append({'channel': channel_name, 'channel_id': channel_id,
+                    'video_id': vid.group(1), 'title': title.group(1),
+                    'duration': None, 'privacy': None,
+                    'publishedAt': pub.group(1) if pub else None})
+    return out
+
+
+def merge_rss(path, existing):
+    """Refresh every channel's recent edge from its public feed."""
+    seen = {v['video_id'] for v in existing}
+    added = 0
+    failed = []
+    for name, cid in CHANNELS:
+        try:
+            for e in rss_entries(name, cid):
+                if e['video_id'] in seen:
+                    continue
+                seen.add(e['video_id'])
+                existing.append(e)
+                added += 1
+        except Exception as exc:
+            failed.append('%s: %s' % (name, exc))
+    if failed and added == 0:
+        die('every channel feed failed: ' + '; '.join(failed))
+    return added, failed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default='gates/dup_catalog.json')
     ap.add_argument('--max-pages', type=int, default=12)
+    ap.add_argument('--rss', action='store_true',
+                    help='also refresh every channel from its public feed (no credentials)')
     a = ap.parse_args()
 
     at = token()
@@ -113,11 +169,15 @@ def main():
                 'publishedAt': it['snippet'].get('publishedAt'),
             })
 
+    if a.rss:
+        added, failed = merge_rss(a.out, videos)
+        print(json.dumps({'rss_added': added, 'rss_failed': failed}, ensure_ascii=False))
+
     out = {
         'built_at': time.time(),
         'built_at_human': time.strftime('%Y-%m-%d %H:%M %Z'),
         'source': 'live YouTube Data API pull at render time',
-        'channels': [channel_name],
+        'channels': sorted({v['channel'] for v in videos}),
         'count': len(videos),
         'videos': videos,
     }

@@ -165,7 +165,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
         run: |
           set +e
-          python3 gates/build_catalog.py --out gates/dup_catalog.json
+          python3 gates/build_catalog.py --out gates/dup_catalog.json --rss
           CODE=$?
           if [ $CODE -ne 0 ]; then
             echo "::error::The duplicate catalogue could not be rebuilt (exit $CODE). Render blocked."
