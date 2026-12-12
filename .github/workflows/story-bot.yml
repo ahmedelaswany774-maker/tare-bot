@@ -130,8 +130,18 @@ jobs:
           print('Blocked episodes and reasons:')
           for number, reasons in blocked:
               print(f'  Episode {number}: {", ".join(reasons)}')
+          chosen = eligible[0] if eligible else None
+          title = ''
+          if chosen is not None:
+              for ep in data.get('episodes', []):
+                  if ep.get('episode_number') == chosen:
+                      title = ep.get('title') or ''
+                      break
+          Path('topic_gate_title.txt').write_text(title, encoding='utf-8')
+          print('topic gate title:', repr(title))
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
               out.write('ready=' + ('true' if eligible else 'false') + chr(10))
+              out.write('title=' + title.replace(chr(10), ' ') + chr(10))
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
               summary.write('## Story preflight\n')
               summary.write('Source-count requirement: DISABLED by owner request.\n\n')
@@ -143,6 +153,38 @@ jobs:
         if: steps.preflight.outputs.ready != 'true'
         run: |
           echo "::warning::No episode meets the production gate (verified facts and a complete 2400+ word script). Rendering and publishing are skipped."
+      - name: Topic gate - refuse a duplicate before any render
+        # Owner order 12 Dec 10:38: the duplicate check is a gate, not advice.
+        # exit 12 = the topic is already on one of our channels -> no render.
+        # exit 2  = the check itself did not run -> also no render. A check that
+        # did not run is not a check that passed.
+        if: steps.preflight.outputs.ready == 'true'
+        run: |
+          set +e
+          TITLE="$(cat topic_gate_title.txt)"
+          if [ -z "$TITLE" ]; then
+            echo "::error::No episode title to check - refusing to render."
+            exit 2
+          fi
+          echo "Topic gate on: $TITLE"
+          python3 gates/topic_check.py "$TITLE" --catalog gates/dup_catalog.json
+          CODE=$?
+          echo "topic_check exit=$CODE"
+          {
+            echo "## Topic gate"
+            echo ""
+            echo "- title: \`$TITLE\`"
+            echo "- topic_check exit: $CODE"
+            echo "- result: $( [ $CODE -eq 0 ] && echo PASS || echo BLOCKED )"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ $CODE -eq 12 ]; then
+            echo "::error::Duplicate topic - this title is already on a channel. Render blocked."
+            exit 12
+          fi
+          if [ $CODE -ne 0 ]; then
+            echo "::error::The topic check did not run (exit $CODE). Render blocked."
+            exit 2
+          fi
       - name: Compile production Python before OAuth checks
         if: steps.preflight.outputs.ready == 'true'
         run: python -m py_compile story_youtube_uploader.py
