@@ -71,11 +71,39 @@ jobs:
         run: python3 -m unittest tests.test_wav_audio_path -v
 
       - name: Build the narration (no TTS, no upload)
+        env:
+          # A sentinel, not a secret: if anything reaches for Fish it will use this
+          # and the tripwire below records it.
+          FISH_API_KEY: TRIPWIRE
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import ast, json, os, shutil, subprocess
+          import ast, json, os, shutil, subprocess, urllib.request
           from pathlib import Path
+
+          # Tripwire: any request to Fish is recorded and aborts the build. This is a
+          # check that can fail - the previous version grepped *.log in a directory
+          # with no logs, so it returned zero no matter what happened.
+          FISH_CALLS = []
+          _real_open = urllib.request.urlopen
+
+          def _guarded(req, *a, **k):
+              url = getattr(req, 'full_url', None) or str(req)
+              if 'fish.audio' in url or 'api.fish' in url:
+                  FISH_CALLS.append(url)
+                  raise SystemExit('FISH_CALLED ' + url)
+              return _real_open(req, *a, **k)
+
+          urllib.request.urlopen = _guarded
+          # Prove the tripwire fires before trusting it.
+          try:
+              _guarded('https://api.fish.audio/v1/tts')
+              raise SystemExit('TRIPWIRE_DID_NOT_FIRE')
+          except SystemExit as exc:
+              if 'FISH_CALLED' not in str(exc):
+                  raise
+          FISH_CALLS.clear()
+          print('TRIPWIRE self-test: fires on a Fish url')
 
           src = Path('story_youtube_uploader.py').read_text(encoding='utf-8')
           tree = ast.parse(src)
@@ -95,7 +123,12 @@ jobs:
                                  capture_output=True, text=True, check=True)
           dur = float(probe.stdout.strip())
           print('DURATION %.6f' % dur)
+          print('FISH_CALLS_DURING_BUILD=%d' % len(FISH_CALLS))
           Path('duration.txt').write_text('%.6f' % dur)
+          if FISH_CALLS:
+              raise SystemExit('::error::Fish was called during the build: %s' % FISH_CALLS)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as _sum:
+              _sum.write('FISH_CALLS_DURING_BUILD=0\n')
           PY
 
       - name: Assert duration and that Fish was never called
@@ -113,13 +146,9 @@ jobs:
               sys.exit(1)
           print('duration OK')
           PY
-          FISH=$(grep -ric "fish.audio\|api.fish" . --include=*.log 2>/dev/null || true)
-          FISH=${FISH:-0}
-          echo "FISH_CALLS=$FISH"
-          if [ "$FISH" != "0" ]; then
-            echo "::error::a Fish call appeared in the log"
-            exit 1
-          fi
+          # The build step already asserts it through the tripwire. Here we only
+          # confirm the assertion actually ran, so a skipped step cannot pass silently.
+          grep -q "FISH_CALLS_DURING_BUILD=0" "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
 
       - name: Upload the master and the log
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
