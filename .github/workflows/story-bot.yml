@@ -165,7 +165,11 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
         run: |
           set +e
-          python3 gates/build_catalog.py --out gates/dup_catalog.json --rss
+          # 2026-12-14 (ES-029): الـ--rss اتشال. فيد الـRSS بيرجّع بيانات بايتة
+          # (آخر نشر ٢٨ نوفمبر لكل الأربع قنوات بينما القنوات نشرت ١٣ ديسمبر)،
+          # والكاتالوج المبني عليه بيخلى فيديو اتنشر امبارح يبان «متاح».
+          # build_catalog.py بيبنى من الـAPI بتوكن القناة، وده المصدر الوحيد.
+          python3 gates/build_catalog.py --out gates/dup_catalog.json
           CODE=$?
           if [ $CODE -ne 0 ]; then
             echo "::error::The duplicate catalogue could not be rebuilt (exit $CODE). Render blocked."
