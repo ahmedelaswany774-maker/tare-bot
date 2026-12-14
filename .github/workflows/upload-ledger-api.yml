@@ -10,9 +10,11 @@ name: upload ledger (data api)
 #  2) لو الجلب فشل أو رجع قديم، الليدجر القديم بيفضل زى ما هو، والـrun بيفشل بالسبب.
 #  3) الليدجر بيحمل مصدره وتاريخه جواه (`source.type`, `source.fetched_at`, `generated_at`).
 
+# 2026-12-14 (ES-029): الـcron متوقف لحد ما التوكن الضيّق (fine-grained على
+# elaswany-hq-data، Contents: write بس) يتحط سر `HQ_DATA_PAT` هنا. لحد ساعتها الليدجر
+# بيتولّد يدوى من ES-029 بنفس السكربت ونفس بوابة الطزاجة — تشغيل يومى بيفشل = ضوضاء
+# بتخبى إشارة حقيقية. لما السر يتحط: رجّع السطرين بتوع schedule وخلاص.
 on:
-  schedule:
-    - cron: '45 2 * * *'
   workflow_dispatch:
 
 permissions:
