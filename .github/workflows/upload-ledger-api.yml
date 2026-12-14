@@ -1,0 +1,85 @@
+name: upload ledger (data api)
+
+# 2026-12-14 (ES-029): بديل مسار الـRSS. الفيد بيرجّع بيانات بايتة، فالجلب بقى من
+# YouTube Data API بتوكن القناة الموجود أصلاً فى الريبو ده (YT_TOKEN_JSON) — مفيش توكن جديد.
+# الليدجر نفسه لسه بيتبنى بـ ops/gateway/rss_ledger.py فى ريبو elaswany-hq-data
+# (تنفيذ واحد للقاعدة، مش نسختين)، والدفع هناك بالـPAT اللى البايبلاين شغال بيه.
+#
+# قواعد صارمة:
+#  1) مفيش كتابة على الليدجر غير لما الجلب ينجح **ويعدّى بوابة الطزاجة** (أحدث رفعة مش أقدم من ٣ أيام).
+#  2) لو الجلب فشل أو رجع قديم، الليدجر القديم بيفضل زى ما هو، والـrun بيفشل بالسبب.
+#  3) الليدجر بيحمل مصدره وتاريخه جواه (`source.type`, `source.fetched_at`, `generated_at`).
+
+on:
+  schedule:
+    - cron: '45 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: upload-ledger-api
+  cancel-in-progress: false
+
+jobs:
+  ledger:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: tare-bot
+
+      - name: Fetch recent uploads from the YouTube Data API
+        env:
+          YT_TOKEN_JSON: ${{ secrets.YT_TOKEN_JSON }}
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
+        run: |
+          set -o pipefail
+          python3 tare-bot/gates/fetch_uploads_api.py --out /tmp/rss
+          # exit 2 = الجلب فشل · exit 3 = البيانات بايتة. الاتنين بيوقفوا الـjob قبل أى كتابة.
+
+      - name: Cross-repo credential
+        id: cred
+        env:
+          HQ_DATA_PAT: ${{ secrets.HQ_DATA_PAT }}
+        run: |
+          if [ -z "${HQ_DATA_PAT}" ]; then
+            echo "::error::HQ_DATA_PAT مش موجود فى أسرار الريبو ده. الجلب نجح بس الليدجر ماتكتبش — مفيش صلاحية دفع لـ elaswany-hq-data. المطلوب: نفس الـPAT بتاع البايبلاين يتحط سر هنا (مش توكن جديد)."
+            exit 1
+          fi
+          echo "have=1" >> "$GITHUB_OUTPUT"
+
+      - name: Check out elaswany-hq-data
+        if: steps.cred.outputs.have == '1'
+        env:
+          HQ_DATA_PAT: ${{ secrets.HQ_DATA_PAT }}
+        run: |
+          git clone --depth 1 "https://x-access-token:${HQ_DATA_PAT}@github.com/ahmedelaswany774-maker/elaswany-hq-data.git" /tmp/hq
+
+      - name: Build the ledger, then push only if fresh
+        if: steps.cred.outputs.have == '1'
+        env:
+          HQ_DATA_PAT: ${{ secrets.HQ_DATA_PAT }}
+        run: |
+          set -euo pipefail
+          DAYS="$(date -u -d '2 days ago' +%F),$(date -u -d '1 day ago' +%F),$(date -u +%F)"
+          echo "days=$DAYS"
+          # بوابة الطزاجة جوه السكربت كمان: لو رجع قديم بيرجع 3 ومبيكتبش الملف.
+          python3 /tmp/hq/ops/gateway/rss_ledger.py \
+            --rss /tmp/rss \
+            --out /tmp/hq/hq/upload_ledger.json \
+            --days "$DAYS" \
+            --source-type youtube_data_api \
+            --max-age-days 3
+          cd /tmp/hq
+          git config user.name "hq-bot"
+          git config user.email "hq-bot@users.noreply.github.com"
+          git add hq/upload_ledger.json
+          if git diff --cached --quiet; then
+            echo "no change"
+            exit 0
+          fi
+          git commit -m "chore(hq): upload ledger from YouTube Data API $(date -u +%Y-%m-%d)"
+          git push
