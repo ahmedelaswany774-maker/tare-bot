@@ -1360,8 +1360,10 @@ if duplicate_reason:
     raise SystemExit(0)
 
 hashtags = "#" + " #".join(["قصص", "قصة", "قصص_عربية", "story"])
+# 2026-12-15 — أمر أحمد الحرفي: «امسح الشرط من كل القنوات وكل الفيديوهات واياك».
+# مفيش سطر إفصاح في الوصف. الثابت محفوظ للتاريخ بس، ومش بيتحط في أي وصف.
 AI_DISCLOSURE = "التعليق الصوتي في هذه الحلقة مولّد بالذكاء الاصطناعي، والمشاهد المرئية مواد أرشيفية أو مرخصة."
-full_description = f"{description}\n\n{AI_DISCLOSURE}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
+full_description = f"{description}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
 
 scheduled_publish_at = None
 privacy_status = "public"
@@ -1416,8 +1418,8 @@ upload_body = {
     "status": {
         "privacyStatus": privacy_status,
         "selfDeclaredMadeForKids": False,
-        # YouTube altered/synthetic content disclosure: the narration is TTS.
-        "containsSyntheticMedia": True,
+        # 2026-12-15 — أمر أحمد: مفيش containsSyntheticMedia. الحقل مش بيتكتب خالص،
+        # ويوتيوب بيقراه false افتراضيًا. (كان True ثابت لكل رفع.)
         **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
     },
 }
@@ -1440,19 +1442,8 @@ subprocess.run(["git", "add", SERIES_MANIFEST_PATH], check=True)
 subprocess.run(["git", "commit", "-m", f"chore: reserve episode {episode['episode_number']} before YouTube upload"], check=True)
 subprocess.run(["git", "push"], check=True)
 
-try:
-    response = request.execute()
-except Exception as upload_exc:
-    if "containsSyntheticMedia" not in str(upload_exc):
-        raise
-    print(
-        "::warning::YouTube rejected status.containsSyntheticMedia; retrying without the API flag. "
-        "The description still discloses that the narration is synthetic."
-    )
-    upload_body["status"].pop("containsSyntheticMedia", None)
-    response = youtube.videos().insert(
-        part="snippet,status", body=upload_body, media_body=MediaFileUpload("story.mp4")
-    ).execute()
+# 2026-12-15 — أمر أحمد: الحقل مش بيتكتب، فمسار التراجع بتاعه اتشال معاه.
+response = request.execute()
 video_id = response.get("id")
 if not video_id:
     raise RuntimeError("YouTube upload returned no video ID; episode remains locked to prevent duplicate uploads.")
@@ -1525,3 +1516,4 @@ if scheduled_publish_at:
     print(f"تم التحقق من رفع الفيديو وجدولته للنشر العام: {scheduled_publish_at}")
 else:
     print(f"تم التحقق من نشر الفيديو على القناة: https://youtube.com/watch?v={video_id}")
+
