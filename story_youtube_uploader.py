@@ -1361,9 +1361,9 @@ if duplicate_reason:
 
 hashtags = "#" + " #".join(["قصص", "قصة", "قصص_عربية", "story"])
 # 2026-12-15 — أمر أحمد الحرفي: «امسح الشرط من كل القنوات وكل الفيديوهات واياك».
-# مفيش سطر إفصاح في الوصف. الثابت محفوظ للتاريخ بس، ومش بيتحط في أي وصف.
+# الإفصاح مكانه الوصف مش الفريم: الشريط المحروق بيتشال، وسطر الإفصاح بيفضل في الوصف.
 AI_DISCLOSURE = "التعليق الصوتي في هذه الحلقة مولّد بالذكاء الاصطناعي، والمشاهد المرئية مواد أرشيفية أو مرخصة."
-full_description = f"{description}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
+full_description = f"{description}\n\n{AI_DISCLOSURE}\n\nالمصادر:\n{sources_text}\n\nالحلقة {episode['episode_number']} من سلسلة: {manifest['series_title']}\n\nشاهد الحلقة التالية من قائمة التشغيل: {manifest['playlist_title']}\n\n{hashtags}"
 
 scheduled_publish_at = None
 privacy_status = "public"
@@ -1516,4 +1516,5 @@ if scheduled_publish_at:
     print(f"تم التحقق من رفع الفيديو وجدولته للنشر العام: {scheduled_publish_at}")
 else:
     print(f"تم التحقق من نشر الفيديو على القناة: https://youtube.com/watch?v={video_id}")
+
 
