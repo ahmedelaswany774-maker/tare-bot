@@ -434,7 +434,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet gdown
-          gdown --id "${{ vars.WAV_DRIVE_FILE_ID }}" -O voice_pkg.zip
+          gdown "${{ vars.WAV_DRIVE_FILE_ID }}" -O voice_pkg.zip   # gdown الجديد مش بيعرف --id
           rm -rf voice_pkg && mkdir -p voice_pkg
           unzip -o -q voice_pkg.zip -d voice_pkg
           TL=$(find voice_pkg -name timeline.json | head -1)
