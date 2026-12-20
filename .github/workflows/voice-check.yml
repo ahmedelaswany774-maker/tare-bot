@@ -43,9 +43,11 @@ jobs:
           set -euo pipefail
           mkdir -p voices
           if [ ! -s voices/ref12.flac ]; then
-            gdown "1eUOV-RcfCSkgX6ly-5M8YXVgoUSJIiBX" -O voices/ref12.flac
+            gdown "16N-4j1BsHUJTfqUD_JsWV8qfAU9JkbbI" -O voices/ref12.flac
           fi
           test -s voices/ref12.flac
+          got="$(md5sum voices/ref12.flac | cut -d' ' -f1)"
+          [ "$got" = "392f9eedf5437318188d471e7af7c8cb" ] || { echo "::error::ref12 md5 mismatch: $got != 392f9eedf5437318188d471e7af7c8cb"; exit 1; }
           echo "ref12 sha256: $(sha256sum voices/ref12.flac | cut -d' ' -f1)"
           echo "ref12 md5:    $(md5sum voices/ref12.flac | cut -d' ' -f1)"
 
