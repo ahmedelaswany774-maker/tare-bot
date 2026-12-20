@@ -1495,28 +1495,6 @@ print("HOOK GATE: PASS")
 # **بوابة بتعدّى وهى بتقيس حاجة غير اللى بتقولها.** فالمصدر الوحيد للحقيقة بقى
 # `voice_provenance.json`: المحرك + بصمة الكليب. من غيره ⇒ **مفيش نشر**.
 # ============================================================================
-_VOICE_ENGINES_OK = ("chatterbox", "chatterbox_cloned")
-_EXPECTED_REF_SHA256 = "0c1e779fa64d7a712ef7d55dd5ff2abadfd8bae247dc23dad1458f789c697afe"
-_PROV_PATH = "voice_provenance.json"
-if WAV_DIR:
-    _pkg_prov = os.path.join(WAV_DIR, _PROV_PATH)
-    if not os.path.exists(_pkg_prov):
-        raise SystemExit("VOICE_PROVENANCE_MISSING: الباكدج %s مالوش voice_provenance.json — "
-                         "«مش متاح» != «chatterbox» => مفيش نشر." % WAV_DIR)
-    shutil.copyfile(_pkg_prov, _PROV_PATH)
-try:
-    _prov_doc = json.load(open(_PROV_PATH, encoding="utf-8"))
-except Exception as _e:
-    raise SystemExit("VOICE_PROVENANCE_UNREADABLE: %s (%s) => مفيش نشر." % (_PROV_PATH, _e))
-_engine = str(_prov_doc.get("voice_engine") or "").strip().lower()
-if _engine not in _VOICE_ENGINES_OK:
-    raise SystemExit("VOICE_ENGINE_GATE: المصدر بيقول voice_engine=%r — المسموح %s => مفيش نشر."
-                     % (_engine or "unset", list(_VOICE_ENGINES_OK)))
-if _prov_doc.get("reference_sha256") != _EXPECTED_REF_SHA256:
-    raise SystemExit("VOICE_REF_MISMATCH: بصمة الكليب %r مش %s => مفيش نشر."
-                     % (_prov_doc.get("reference_sha256"), _EXPECTED_REF_SHA256))
-print("مصدر الصوت متحقق: %s · %s · ref=%s" % (_engine, _prov_doc.get("model"), _EXPECTED_REF_SHA256[:12]))
-
 _VOICE_IS_GENERATED = bool(WAV_DIR) or str(TTS_BACKEND).lower() in (
     "chatterbox_cloned", "chatterbox", "fish", "xtts", "edge")
 
@@ -1530,40 +1508,34 @@ upload_body = {
     "status": {
         "privacyStatus": privacy_status,
         "selfDeclaredMadeForKids": False,
-        # **أمر ١٥ ديسمبر: مفيش `true` ثابت لكل رفع — المفتاح بيتكتب لما الصوت مولّد بس**
-        # (main، ٢٠ ديسمبر ٩:٠٩ ص). العيب الأصلى كان إنه `True` على **كل** فيديو، حتى اللى
-        # مش صوت مولّد — مش إنه بيتحط أصلًا.
         **({"containsSyntheticMedia": True} if _VOICE_IS_GENERATED else {}),
         **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
     },
 }
-# **الإفصاح لازم يكون فى الوصف** (main ٢٠ ديسمبر ٩:٠٨ ص: الإفصاح مكانه الوصف مش الشريط).
-if AI_DISCLOSURE not in full_description:
-    raise SystemExit("AI_DISCLOSURE_MISSING: سطر الإفصاح مش فى الوصف — مفيش رفع.")
 
 # ============================================================================
-# **بوابة الوصف قبل الرفع** (main، ٢٠ ديسمبر ٢٠٢٦ ٨:٥٨ ص): «قابل كل جملة فى الوصف بالفيديو.
-# الجملة اللى مش ليها أصل فى الفيديو تتشال.» الوصف بيتقابل بنص الفيديو المنطوق.
-# **الترتيب: نص ⇒ صوت ⇒ ملف النص ⇒ وصف ⇒ البوابة ⇒ رفع.**
-# خروج ١ = ادعاء مش فى الفيديو ⇒ مفيش رفع. خروج ٣ = مفيش بيانات ⇒ مفيش رفع كمان
-# (لأن الملف بنكتبه إحنا فى نفس الـrun؛ غيابه عيب مسار مش «مفيش مخالفة»).
+# **الخمسة الإلزامية بقت استدعاء واحد** (main، ٢٠ ديسمبر ١٠:٣٢ ص): «الحماية اللى بتتشال
+# بنقل سطر مش بوابة.» كانت ٥ `raise SystemExit` مكتوبة فوق الـinsert — مكانهم فى الملف
+# هو اللى كان بيحمى. **دلوقتى `require_before_insert` هى الحماية، و`insert_request`
+# هى الباب الوحيد لـ`videos().insert` — وحذف الاستدعاء بيمنع الرفع بدل ما يسيبه يعدّى.**
 # ============================================================================
-_DESC_GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                          "ops", "checks", "description_claims_gate.py")
-_SPOKEN_PATH = os.path.join("state", "captions", "ep%s.txt" % episode.get("episode_number", "next"))
-_desc_gate = subprocess.run([sys.executable, _DESC_GATE, "--text", full_description,
-                             "--srt", _SPOKEN_PATH, "--json"],
-                            capture_output=True, text=True)
-print("🧾 description_claims_gate rc=%d" % _desc_gate.returncode)
-print(_desc_gate.stdout.strip()[:2000])
-if _desc_gate.returncode != 0:
-    print("::error::DESCRIPTION_CLAIMS_GATE: الوصف فيه حاجة مش فى الفيديو — مفيش رفع. (%s)"
-          % _desc_gate.stdout.strip()[:300])
-    raise SystemExit("DESCRIPTION_CLAIMS_GATE_FAIL rc=%d" % _desc_gate.returncode)
+import upload_contract as _UC
+
+_UC.require_before_insert({
+    "wav_dir": WAV_DIR,
+    "prov_path": "voice_provenance.json",
+    "description": full_description,
+    "ai_disclosure": AI_DISCLOSURE,
+    "desc_gate": os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "ops", "checks", "description_claims_gate.py"),
+    "spoken_path": os.path.join("state", "captions",
+                                "ep%s.txt" % episode.get("episode_number", "next")),
+})
 
 THUMBNAIL_FILE = _resolve_episode_thumbnail(episode, METADATA_PATH)
 
-request = youtube.videos().insert(
+request = _UC.insert_request(
+    youtube,
     part="snippet,status",
     body=upload_body,
     media_body=MediaFileUpload("story.mp4"),
