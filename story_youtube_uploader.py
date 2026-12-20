@@ -1453,6 +1453,11 @@ if _hook.returncode != 0:
     )
 print("HOOK GATE: PASS")
 
+# **الصوت مولّد؟** (main ٢٠ ديسمبر ٩:٠٩ ص): أى محرك TTS أو باكدج صوت ES-042 = مولّد.
+# صوت بشرى مسجّل بلا TTS = مش مولّد، والمفتاح مايتكتبش.
+_VOICE_IS_GENERATED = bool(WAV_DIR) or str(TTS_BACKEND).lower() in (
+    "chatterbox_cloned", "chatterbox", "fish", "xtts", "edge")
+
 upload_body = {
     "snippet": {
         "title": video_title[:100],
@@ -1463,8 +1468,10 @@ upload_body = {
     "status": {
         "privacyStatus": privacy_status,
         "selfDeclaredMadeForKids": False,
-        # 2026-12-15 — أمر أحمد: مفيش containsSyntheticMedia. الحقل مش بيتكتب خالص،
-        # ويوتيوب بيقراه false افتراضيًا. (كان True ثابت لكل رفع.)
+        # **أمر ١٥ ديسمبر: مفيش `true` ثابت لكل رفع — المفتاح بيتكتب لما الصوت مولّد بس**
+        # (main، ٢٠ ديسمبر ٩:٠٩ ص). العيب الأصلى كان إنه `True` على **كل** فيديو، حتى اللى
+        # مش صوت مولّد — مش إنه بيتحط أصلًا.
+        **({"containsSyntheticMedia": True} if _VOICE_IS_GENERATED else {}),
         **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
     },
 }
