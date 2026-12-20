@@ -391,11 +391,13 @@ jobs:
           python -m pip install --quiet numpy pillow
           tesseract --list-langs | grep -qx ara
       - name: Fetch ready voice package (ES-042) from Drive
-        if: ${{ vars.WAV_DRIVE_FILE_ID != '' }}
+        # **متعطّلة فى الـharness بقصد:** لو الباكدج موجود، الپايبلاين بيستعمله و**مابيشغّلش
+        # TTS خالص** — والاختبار ده عن Chatterbox، فلازم يعدّى من مسار التوليد.
+        if: ${{ false }}
         run: |
           set -euo pipefail
           python -m pip install --quiet gdown
-          gdown --id "${{ vars.WAV_DRIVE_FILE_ID }}" -O voice_pkg.zip
+          gdown "${{ vars.WAV_DRIVE_FILE_ID }}" -O voice_pkg.zip   # gdown الجديد مش بيعرف --id
           rm -rf voice_pkg && mkdir -p voice_pkg
           unzip -o -q voice_pkg.zip -d voice_pkg
           TL=$(find voice_pkg -name timeline.json | head -1)
