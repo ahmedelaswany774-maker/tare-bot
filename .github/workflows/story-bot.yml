@@ -503,6 +503,7 @@ jobs:
             story.mp3
             voice_provenance.json
             upload_state.json
+            state/captions/*.txt
       - name: Persist episode history to prevent repeats
         if: always()
         run: |
