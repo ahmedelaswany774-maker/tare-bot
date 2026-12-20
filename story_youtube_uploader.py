@@ -844,6 +844,17 @@ def _make_audio_chatterbox():
     for part in parts:
         os.remove(part)
     os.remove(list_path)
+    # **ملف النص المنطوق** (main ٢٠ ديسمبر ٨:٥٩ ص): بوابة الوصف بتقابل الوصف بالفيديو،
+    # ونص الفيديو هو اللى الـTTS قراه بالحرف. بنكتبه من نفس المقاطع اللى اتولدت — مش
+    # استخراج ولا تخمين. والمسار `state/captions/<episode>.txt` (البوابة بتقبل .srt و.txt).
+    try:
+        os.makedirs(os.path.join("state", "captions"), exist_ok=True)
+        _spoken = os.path.join("state", "captions", "ep%s.txt" % episode.get("episode_number", "next"))
+        with open(_spoken, "w", encoding="utf-8") as f:
+            f.write("\n".join(c.strip() for c in chunks if c.strip()))
+        print("📝 النص المنطوق: %s (%d مقطع)" % (_spoken, len(chunks)))
+    except Exception as _e:
+        raise SystemExit("SPOKEN_TEXT_WRITE_FAILED: مش قادر أكتب نص الفيديو (%s) — البوابة هتبقى بلا بيانات" % _e)
     # **الإثبات لكل حلقة، مش فى اللوج بس.**
     prov = VC.provenance()
     prov.update({"lines": len(chunks), "engine_declared": engine})
@@ -1457,6 +1468,26 @@ upload_body = {
         **({"publishAt": scheduled_publish_at} if scheduled_publish_at else {}),
     },
 }
+# ============================================================================
+# **بوابة الوصف قبل الرفع** (main، ٢٠ ديسمبر ٢٠٢٦ ٨:٥٨ ص): «قابل كل جملة فى الوصف بالفيديو.
+# الجملة اللى مش ليها أصل فى الفيديو تتشال.» الوصف بيتقابل بنص الفيديو المنطوق.
+# **الترتيب: نص ⇒ صوت ⇒ ملف النص ⇒ وصف ⇒ البوابة ⇒ رفع.**
+# خروج ١ = ادعاء مش فى الفيديو ⇒ مفيش رفع. خروج ٣ = مفيش بيانات ⇒ مفيش رفع كمان
+# (لأن الملف بنكتبه إحنا فى نفس الـrun؛ غيابه عيب مسار مش «مفيش مخالفة»).
+# ============================================================================
+_DESC_GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          "ops", "checks", "description_claims_gate.py")
+_SPOKEN_PATH = os.path.join("state", "captions", "ep%s.txt" % episode.get("episode_number", "next"))
+_desc_gate = subprocess.run([sys.executable, _DESC_GATE, "--text", full_description,
+                             "--srt", _SPOKEN_PATH, "--json"],
+                            capture_output=True, text=True)
+print("🧾 description_claims_gate rc=%d" % _desc_gate.returncode)
+print(_desc_gate.stdout.strip()[:2000])
+if _desc_gate.returncode != 0:
+    print("::error::DESCRIPTION_CLAIMS_GATE: الوصف فيه حاجة مش فى الفيديو — مفيش رفع. (%s)"
+          % _desc_gate.stdout.strip()[:300])
+    raise SystemExit("DESCRIPTION_CLAIMS_GATE_FAIL rc=%d" % _desc_gate.returncode)
+
 THUMBNAIL_FILE = _resolve_episode_thumbnail(episode, METADATA_PATH)
 
 request = youtube.videos().insert(
