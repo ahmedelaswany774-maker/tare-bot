@@ -407,15 +407,56 @@ jobs:
           echo "WAV_DIR=$DIR" >> "$GITHUB_ENV"
           echo "WAV_TIMELINE=$TL" >> "$GITHUB_ENV"
           echo "::notice::voice package ready: $(ls "$DIR" | wc -l) files, timeline=$TL"
+      - name: Cache key from the voice package (content, not run id)
+        # **مفتاح كاش فيه رقم تشغيل = كاش بيدّى miss دايمًا** (main، ٢٠ ديسمبر ١٢:١٩ م):
+        # «المفتاح يوصف المحتوى، مش الحدث.» الرون `50596756388` دفع ٩٨ جزء من الصفر
+        # لأن المفتاح كان فيه `github.run_id`، واللوج قال بالحرف
+        # `Cache not found for input keys: cb-chunks-chatterbox-port-50596756388`.
+        id: cbkey
+        env:
+          # **أى تغيير فى الصوت (exag/cfg/ref/model) ⇒ ارفع الرقم ده** — بيبقى جزء من المفتاح
+          CB_KEY_VERSION: '1'
+          CB_MODEL: 'NAMAA-Space/NAMAA-Egyptian-TTS@bee585b6bc3a3180e257f57d5fd84fa14c31db83'
+          CB_VOICE: 'exag=0.7;cfg=0.5;ref=ref12.flac'
+        run: |
+          set -euo pipefail
+          python3 - "$GITHUB_OUTPUT" <<'PY'
+          import hashlib, os, pathlib, sys
+          d = os.environ.get('WAV_DIR', '')
+          h = hashlib.sha256()
+          for k in ('CB_KEY_VERSION', 'CB_MODEL', 'CB_VOICE'):
+              h.update(os.environ.get(k, '').encode()); h.update(b'\x00')
+          n = 0
+          if d and os.path.isdir(d):
+              for f in sorted(pathlib.Path(d).rglob('*')):
+                  if f.is_file():
+                      h.update(str(f.relative_to(d)).encode()); h.update(b'\x00')
+                      h.update(str(f.stat().st_size).encode()); h.update(b'\x00')
+                      n += 1
+          with open(sys.argv[1], 'a', encoding='utf-8') as out:
+              out.write('key=%s\n' % h.hexdigest()[:16])
+              out.write('files=%d\n' % n)
+          print('cache key inputs: %d ملف من %s' % (n, d))
+          PY
       - name: Cache Chatterbox voice chunks
         # **الرندر على CPU بياخد ساعات، والـjob بيسقّط عند ١٨٠ دقيقة** (٢٠ ديسمبر ٩:٢٨ ص).
         # الكاش بيمكّن إعادة التشغيل تكمّل من آخر مقطع بدل ما تبدأ من الصفر.
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: cbcache
         with:
           path: .tts_cache_cb
-          key: cb-chunks-${{ github.ref_name }}-${{ github.run_id }}
+          key: cb-chunks-${{ github.ref_name }}-${{ steps.cbkey.outputs.key }}
           restore-keys: |
             cb-chunks-${{ github.ref_name }}-
+      - name: Report cache hit or miss (before any synthesis)
+        # **نجاح خطوة الكاش مش معناه hit** (main، ٢٠ ديسمبر ١٢:١٨ م): «نجاح الخطوة مش
+        # معناها إنها لقيت حاجة.» واللوج لازم يقول الاتنين صريح.
+        run: |
+          set -euo pipefail
+          HIT="${{ steps.cbcache.outputs.cache-hit }}"
+          N=$(find .tts_cache_cb -type f 2>/dev/null | wc -l)
+          if [ "$HIT" = "true" ]; then echo "cache: hit · $N ملف مستعاد · key=${{ steps.cbkey.outputs.key }}"
+          else echo "cache: miss · $N ملف · key=${{ steps.cbkey.outputs.key }} (من الصفر)"; fi
       - name: Install the cloned voice (Chatterbox, licensed)
         # **الصوت هو صوت أحمد ولا بديل** (main ٢٠ ديسمبر ٨:٥٣ ص). من غير الخطوة دى
         # `voice_chatterbox.load_model()` بيرفع، والبوابة بترفض الرندر قبل أى ثانية صوت.
