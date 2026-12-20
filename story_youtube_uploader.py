@@ -817,6 +817,23 @@ async def _make_audio_edge():
             os.remove("edge_audio_parts.txt")
 
 
+CHATTERBOX_CHUNK_CHARS = int(os.environ.get("CHATTERBOX_CHUNK_CHARS", "220"))
+CB_CACHE_DIR = os.environ.get("CB_CACHE_DIR", ".tts_cache_cb")
+
+
+def _cb_cache_key(text):
+    """مفتاح المقطع = النص + كل ما يغيّر الصوت. تغيير أى بارامتر ⇒ مقطع جديد."""
+    import hashlib
+    ref = ""
+    try:
+        ref = hashlib.sha256(open(VC.CHATTERBOX_REF, "rb").read()).hexdigest()
+    except Exception:
+        pass
+    blob = "|".join([text, VC.CHATTERBOX_MODEL, VC.CHATTERBOX_REVISION, ref,
+                     str(VC.CHATTERBOX_EXAGGERATION), str(VC.CHATTERBOX_CFG_WEIGHT)])
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:32]
+
+
 def _make_audio_chatterbox():
     """story.mp3 بصوت أحمد المستنسخ عبر Chatterbox (NAMAA Egyptian).
 
@@ -824,16 +841,32 @@ def _make_audio_chatterbox():
     بترفض قبل ما يتولد ثانية صوت واحدة. و`fish` و`edge` و`xtts` مابقوش مسارات متاحة.
     """
     engine = VC.require_cloned_engine(TTS_BACKEND)
+    # **مقاطع قصيرة للـChatterbox** (٢٠ ديسمبر ٩:٢٨ ص): `_split_text_for_tts` بتقسّم على
+    # ١٥٠٠ حرف — مناسب لـAPI، ومش مناسب لموديل محلى: أول مقطع طلع **٠٫٢٦ ثانية** والـmodel
+    # وقف بـ«repetition of token» وطبع EOS. الـTTS المحلى بيتقسّم جملة‑جملة.
+    chunks = _split_text_for_tts(story_text, max_chars=CHATTERBOX_CHUNK_CHARS)
     model = VC.load_model()
-    chunks = _split_text_for_tts(story_text)
     print("🎙️ توليد الصوت عبر Chatterbox (%d جزء · exag=%.1f · ref=%s)"
           % (len(chunks), VC.CHATTERBOX_EXAGGERATION, VC.CHATTERBOX_REF))
-    parts = []
+    # **كاش لكل مقطع** (main ٢٨ ديسمبر… يعنى النهاردة): الرندر على CPU بياخد ساعات،
+    # والـrunner بيسقّط عند ١٨٠ دقيقة. الكاش بيخلى إعادة التشغيل تكمّل من آخر مقطع
+    # بدل ما تبدأ من الصفر — ومن غيره أى سقوط = صفر تقدّم.
+    os.makedirs(CB_CACHE_DIR, exist_ok=True)
+    parts, hits = [], 0
     for i, chunk in enumerate(chunks):
+        key = _cb_cache_key(chunk.strip())
+        cached = os.path.join(CB_CACHE_DIR, key + ".wav")
         part = "cb_chunk_%03d.wav" % i
-        VC.synthesize(model, chunk.strip(), part)
+        if os.path.exists(cached) and os.path.getsize(cached) > 0:
+            shutil.copyfile(cached, part)
+            hits += 1
+        else:
+            VC.synthesize(model, chunk.strip(), part)
+            shutil.copyfile(part, cached)
         parts.append(part)
-        print("   ✅ جزء %d/%d (%.2fs)" % (i + 1, len(chunks), VC._dur(part)))
+        print("   ✅ جزء %d/%d (%.2fs)%s" % (i + 1, len(chunks), VC._dur(part),
+                                             " [cache]" if os.path.exists(cached) and hits else ""))
+    print("🎙️ مقاطع من الكاش: %d/%d" % (hits, len(chunks)))
     list_path = "cb_chunks.txt"
     with open(list_path, "w", encoding="utf-8") as f:
         for part in parts:
