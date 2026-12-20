@@ -205,8 +205,11 @@ def main() -> int:
     problems: list[str] = []
     if not cards:
         print("::warning::مفيش قايمة كروت أرقام في ملاحظات المونتاج (تحذير، مش بيوقف البناء).")
-    if DISCLOSURE_HINT not in notes:
-        problems.append("كارت الإفصاح الصوتي مش موجود في الملاحظات.")
+    # **الإفصاح مش مكانه هنا** (main، ٢٠ ديسمبر ٩:٠٨ ص): سياسة ١٤ ديسمبر ألغت شريط/كارت
+    # الإفصاح على الشاشة — الإفصاح بقى سطر الوصف + إعداد الرفع. فحص الملاحظات كان بيمنع
+    # كل حلقة عشان حاجة مابقاش ليها لازمة. الإفصاح بيتأكد فى الوصف (story_youtube_uploader).
+    if DISCLOSURE_HINT in notes:
+        print("ℹ️ ملاحظات فيها سطر إفصاح — مسموح، ومش مطلوب.")
 
     said = set(numbers_in(spoken))
     spoken_dates = dates_in(spoken)
