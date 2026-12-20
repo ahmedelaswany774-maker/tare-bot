@@ -67,8 +67,26 @@ jobs:
               "وفى الآخر، اللى فضل من الحكاية مش اللى اتكتب، لكن اللى الناس افتكرته."
           )
           model = VC.load_model()
+
+          # **cpu_ratio** (main، ٢٠ ديسمبر ٩:٣٥ ص): «هى اللى هتحدد N jobs».
+          # بيقيس قد إيه التوليد بياكل كورات: cpu_seconds / wall_seconds.
+          # 1.0 = كور واحد مشبع · 2.0 = كورين · 4.0 = الأربعة.
+          # و realtime_factor = ثوانى صوت لكل ثانية وقت — ده اللى بيحسب مدة الـjob.
+          import time
+          t0, c0 = time.time(), time.process_time()
           VC.synthesize(model, text, "sample.wav")
+          wall, cpu = time.time() - t0, time.process_time() - c0
           dur = VC._dur("sample.wav")
+          cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 0)
+          cpu_ratio = round(cpu / wall, 3) if wall > 0 else None
+          rtf = round(dur / wall, 4) if wall > 0 else None
+          timing = {"wall_seconds": round(wall, 2), "cpu_seconds": round(cpu, 2),
+                    "cpu_ratio": cpu_ratio, "audio_seconds": round(dur, 2),
+                    "realtime_factor": rtf, "cores_visible": cores,
+                    "threads_env": {k: os.environ.get(k) for k in
+                                    ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS")}}
+          print("SYNTH_TIMING " + json.dumps(timing, ensure_ascii=False))
+          print("::notice::CPU_RATIO cpu_ratio=%s realtime_factor=%s cores=%s" % (cpu_ratio, rtf, cores))
 
           # **البصمة الصوتية مش شكل الموجة:** موديل متدرّب على التعرّف على المتكلم
           # (resemblyzer)، والارتباط = cosine بين المتجهين. الرقم اللى main طلبه.
@@ -81,7 +99,7 @@ jobs:
           cos = float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
 
           prov = VC.provenance()
-          prov.update({"sample_seconds": round(dur, 2), "text": text,
+          prov.update({"sample_seconds": round(dur, 2), "text": text, "timing": timing,
                        "similarity_cosine": round(cos, 4),
                        "fingerprint_model": "resemblyzer VoiceEncoder (speaker embedding, cosine)",
                        "gate": 0.9, "gate_pass": bool(cos >= 0.9)})
