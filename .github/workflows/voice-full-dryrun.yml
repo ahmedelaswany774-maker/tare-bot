@@ -407,6 +407,15 @@ jobs:
           echo "WAV_DIR=$DIR" >> "$GITHUB_ENV"
           echo "WAV_TIMELINE=$TL" >> "$GITHUB_ENV"
           echo "::notice::voice package ready: $(ls "$DIR" | wc -l) files, timeline=$TL"
+      - name: Cache Chatterbox voice chunks
+        # **الرندر على CPU بياخد ساعات، والـjob بيسقّط عند ١٨٠ دقيقة** (٢٠ ديسمبر ٩:٢٨ ص).
+        # الكاش بيمكّن إعادة التشغيل تكمّل من آخر مقطع بدل ما تبدأ من الصفر.
+        uses: actions/cache@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          path: .tts_cache_cb
+          key: cb-chunks-${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: |
+            cb-chunks-${{ github.ref_name }}-
       - name: Install the cloned voice (Chatterbox, licensed)
         # **الصوت هو صوت أحمد ولا بديل** (main ٢٠ ديسمبر ٨:٥٣ ص). من غير الخطوة دى
         # `voice_chatterbox.load_model()` بيرفع، والبوابة بترفض الرندر قبل أى ثانية صوت.
