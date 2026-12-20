@@ -65,6 +65,11 @@ def get_credentials():
 
 
 def upload():
+    raise SystemExit(
+        "REFUSED_DIRECT_UPLOAD: %s — الرفع من pipeline/yt_publish.py بس "
+        "(بوابات do_insert + ليدجر الكوتة + defaultAudioLanguage=ar)."
+        " main ٢٠ ديسمبر ٣:١٥ م" % __file__
+    )
     if not VIDEO_PATH.exists() or VIDEO_PATH.stat().st_size == 0:
         raise FileNotFoundError(f"الفيديو غير موجود: {VIDEO_PATH}")
 

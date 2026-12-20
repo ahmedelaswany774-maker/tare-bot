@@ -5,6 +5,7 @@ import edge_tts
 sys.path.insert(0,os.path.dirname(__file__))
 from art import bg,title_card,thumb
 from scenes import SC
+raise SystemExit("REFUSED_DIRECT_UPLOAD: %s — الرفع من pipeline/yt_publish.py بس (بوابات do_insert + ليدجر الكوتة + defaultAudioLanguage=ar). main ٢٠ ديسمبر ٣:١٥ م" % __file__)
 cfg=json.load(open(sys.argv[1]));W='work';os.makedirs(W+'/ch',exist_ok=True)
 VOICE='ar-EG-ShakirNeural';RATE=os.getenv('RATE','+10%');BACKEND=os.getenv('TTS_BACKEND','fish')
 import requests
@@ -91,6 +92,7 @@ ch=yt.channels().list(part='id,snippet',mine=True).execute()['items'][0]
 print('uploading to channel:',ch['snippet']['title'],ch['id'])
 import re
 import unicodedata
+
 
 LEDGER = "published_titles.txt"
 

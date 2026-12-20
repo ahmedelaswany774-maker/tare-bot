@@ -79,6 +79,11 @@ def load_token_info(raw: str) -> dict:
 
 
 def main() -> int:
+    raise SystemExit(
+        "REFUSED_DIRECT_UPLOAD: %s — الرفع من pipeline/yt_publish.py بس "
+        "(بوابات do_insert + ليدجر الكوتة + defaultAudioLanguage=ar)."
+        " main ٢٠ ديسمبر ٣:١٥ م" % __file__
+    )
     video_path = Path(os.environ["VIDEO_PATH"])
     metadata_path = Path(os.environ["METADATA_PATH"])
     token_raw = os.getenv("YT_TOKEN_JSON", "").strip()

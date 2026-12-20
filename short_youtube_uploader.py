@@ -111,6 +111,11 @@ def render_teaser(teaser):
 
 
 def main():
+    raise SystemExit(
+        "REFUSED_DIRECT_UPLOAD: %s — الرفع من pipeline/yt_publish.py بس "
+        "(بوابات do_insert + ليدجر الكوتة + defaultAudioLanguage=ar)."
+        " main ٢٠ ديسمبر ٣:١٥ م" % __file__
+    )
     metadata = json.loads(METADATA_PATH.read_text(encoding="utf-8"))
     long_state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
     long_video_id = long_state.get("youtube_video_id")
