@@ -112,6 +112,84 @@ jobs:
           print("::notice::VOICE_CHECK_PASS similarity=%.4f" % cos)
           PY
 
+      - name: Measure N=2 on the same runner (threads pinned)
+        # **main، ٢٠ ديسمبر ٩:٤٤ ص:** «ثبّت OMP_NUM_THREADS=2 و MKL_NUM_THREADS=2 وامشى N=2»
+        # و«لو realtime_factor طلع أسوأ من ٠٫١٩٤ فى N=2، يبقى التوازى مش بيكسب — ارجع N=1».
+        # **الـmatrix مش بيقيس ده** — الـmatrix بتدّى رنر لكل job، والكلام عن
+        # **اتنين process على نفس الرنر**. فبنشغّلهم هنا جوه الـjob الواحد وبنقيس.
+        env:
+          OMP_NUM_THREADS: '2'
+          MKL_NUM_THREADS: '2'
+          TORCH_NUM_THREADS: '2'
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, subprocess, sys, time
+
+          WORKER = r"""
+          import json, os, sys, time
+          sys.path.insert(0, os.getcwd())
+          import voice_chatterbox as VC
+          text = open(sys.argv[1], encoding="utf-8").read()
+          out = sys.argv[2]
+          t0 = time.time()
+          model = VC.load_model()
+          load = time.time() - t0
+          t1, c1 = time.time(), time.process_time()
+          VC.synthesize(model, text, out)
+          wall, cpu = time.time() - t1, time.process_time() - c1
+          json.dump({"wall": round(wall, 2), "cpu": round(cpu, 2), "load": round(load, 2),
+                     "audio": round(VC._dur(out), 2),
+                     "threads": {k: os.environ.get(k) for k in
+                                 ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "TORCH_NUM_THREADS")}},
+                    open(out + ".json", "w"))
+          """
+          open("/tmp/worker.py", "w", encoding="utf-8").write(WORKER)
+
+          TEXTS = [
+              "الطريق اللى فى المنوفية ده شاف حكاية عمرها ما هتتنسى. البنات كانوا بيركبوا نفس "
+              "الميكروباص كل صبح، ويجمعوا العنب فى نفس الأرض، ويرجعوا قبل ما الشمس تغيب. "
+              "وفى يوم، الشاحنة جت من ورا، ومحدش شافها.",
+              "القضية مشيت من المحكمة الابتدائية لحد النقض، وفضلت سبع سنين. الشهود اتغيّروا، "
+              "والورق اتبدّل، والأهل كبروا. وفى الآخر، اللى فضل من الحكاية مش اللى اتكتب فى "
+              "الورق، لكن اللى الناس افتكرته.",
+          ]
+          for i, t in enumerate(TEXTS):
+              open("/tmp/t%d.txt" % i, "w", encoding="utf-8").write(t)
+
+          procs = [subprocess.Popen([sys.executable, "/tmp/worker.py", "/tmp/t%d.txt" % i,
+                                     "/tmp/p%d.wav" % i]) for i in range(2)]
+          t0 = time.time()
+          for p in procs:
+              p.wait()
+          parallel_wall = time.time() - t0
+          if any(p.returncode for p in procs):
+              print("::error::N2_WORKER_FAIL"); sys.exit(1)
+
+          res = [json.load(open("/tmp/p%d.wav.json" % i, encoding="utf-8")) for i in range(2)]
+          audio = sum(r["audio"] for r in res)
+          serial = sum(r["wall"] for r in res)
+          agg_rtf = round(audio / parallel_wall, 4)
+          out = {
+              "n_jobs": 2,
+              "threads": res[0]["threads"],
+              "cores_visible": len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
+              "per_job": res,
+              "audio_seconds_total": round(audio, 2),
+              "parallel_wall_seconds": round(parallel_wall, 2),
+              "serial_wall_seconds": round(serial, 2),
+              "speedup_vs_serial": round(serial / parallel_wall, 3) if parallel_wall else None,
+              "aggregate_realtime_factor": agg_rtf,
+              "baseline_n1_realtime_factor": 0.1941,
+              "verdict": ("keep_n2" if agg_rtf > 0.1941 else "revert_n1"),
+          }
+          json.dump(out, open("voice_parallel_check.json", "w", encoding="utf-8"),
+                    ensure_ascii=False, indent=1)
+          print("N2_TIMING " + json.dumps(out, ensure_ascii=False))
+          print("::notice::N2 aggregate_realtime_factor=%s speedup=%s verdict=%s"
+                % (agg_rtf, out["speedup_vs_serial"], out["verdict"]))
+          PY
+
       - name: Upload the sample and the numbers
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -122,3 +200,4 @@ jobs:
           path: |
             sample.wav
             voice_check.json
+            voice_parallel_check.json
