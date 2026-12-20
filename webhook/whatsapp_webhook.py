@@ -56,7 +56,7 @@ def send_text(to: str, body: str) -> None:
     response.raise_for_status()
 
 
-def dispatch_story(episode_number: str = "1", tts_backend: str = "edge") -> None:
+def dispatch_story(episode_number: str = "1", tts_backend: str = "chatterbox_cloned") -> None:
     url = f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/story-bot.yml/dispatches"
     response = requests.post(
         url,

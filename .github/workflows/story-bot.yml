@@ -440,6 +440,26 @@ jobs:
           echo "WAV_DIR=$DIR" >> "$GITHUB_ENV"
           echo "WAV_TIMELINE=$TL" >> "$GITHUB_ENV"
           echo "::notice::voice package ready: $(ls "$DIR" | wc -l) files, timeline=$TL"
+      - name: Install the cloned voice (Chatterbox, licensed)
+        # **الصوت هو صوت أحمد ولا بديل** (main ٢٠ ديسمبر ٨:٥٣ ص). من غير الخطوة دى
+        # `voice_chatterbox.load_model()` بيرفع، والبوابة بترفض الرندر قبل أى ثانية صوت.
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          pip install --quiet torch==2.6.0+cpu torchaudio==2.6.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet chatterbox-tts==0.1.7 soundfile huggingface_hub safetensors
+      - name: Fetch the reference clip and verify it
+        # الكليب هو الصوت نفسه: غيابه أو تغيّره = صوت تانٍ. بصمته اتسجلت فى taqni-factory.
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p voices
+          if [ ! -s voices/ref12.flac ]; then
+            pip install --quiet gdown
+            gdown "1eUOV-RcfCSkgX6ly-5M8YXVgoUSJIiBX" -O voices/ref12.flac
+          fi
+          test -s voices/ref12.flac
+          echo "ref12.flac sha256: $(sha256sum voices/ref12.flac | cut -d' ' -f1)"
       - name: Build episode and publish automatically
         if: steps.preflight.outputs.ready == 'true'
         id: build_draft
@@ -456,7 +476,7 @@ jobs:
           GROWTH_POLICY_PATH: content/strategy/growth_policy.json
           EPISODE_NUMBER: ${{ inputs.episode_number || 'next' }}
           EPISODE_MODE: verified_real_story
-          TTS_BACKEND: fish
+          TTS_BACKEND: ${{ inputs.tts_backend }}
           VOICE_REFERENCE_PATH: voice_reference.wav
           XTTS_LANGUAGE: ar
           PUBLISH_DELAY_MINUTES: '0'

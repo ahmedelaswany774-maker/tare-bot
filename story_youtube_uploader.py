@@ -18,6 +18,8 @@ from google.auth.transport.requests import Request
 
 from pathlib import Path
 
+import voice_chatterbox as VC   # صوت أحمد المستنسخ — المسار المنقول من taqni-factory
+
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 PEXELS_KEY = os.environ["PEXELS_API_KEY"]
 FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
@@ -815,6 +817,40 @@ async def _make_audio_edge():
             os.remove("edge_audio_parts.txt")
 
 
+def _make_audio_chatterbox():
+    """story.mp3 بصوت أحمد المستنسخ عبر Chatterbox (NAMAA Egyptian).
+
+    **مفيش بديل صامت:** المحرك بيتفحص الأول، وأى قيمة غير `chatterbox`/`chatterbox_cloned`
+    بترفض قبل ما يتولد ثانية صوت واحدة. و`fish` و`edge` و`xtts` مابقوش مسارات متاحة.
+    """
+    engine = VC.require_cloned_engine(TTS_BACKEND)
+    model = VC.load_model()
+    chunks = _split_text_for_tts(story_text)
+    print("🎙️ توليد الصوت عبر Chatterbox (%d جزء · exag=%.1f · ref=%s)"
+          % (len(chunks), VC.CHATTERBOX_EXAGGERATION, VC.CHATTERBOX_REF))
+    parts = []
+    for i, chunk in enumerate(chunks):
+        part = "cb_chunk_%03d.wav" % i
+        VC.synthesize(model, chunk.strip(), part)
+        parts.append(part)
+        print("   ✅ جزء %d/%d (%.2fs)" % (i + 1, len(chunks), VC._dur(part)))
+    list_path = "cb_chunks.txt"
+    with open(list_path, "w", encoding="utf-8") as f:
+        for part in parts:
+            f.write("file '%s'\n" % part)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+                    "-i", list_path, "-ar", str(VC.OUT_SR), "-ac", "1",
+                    "-c:a", "libmp3lame", "-q:a", "2", "story.mp3"], check=True)
+    for part in parts:
+        os.remove(part)
+    os.remove(list_path)
+    # **الإثبات لكل حلقة، مش فى اللوج بس.**
+    prov = VC.provenance()
+    prov.update({"lines": len(chunks), "engine_declared": engine})
+    save_json("voice_provenance.json", prov)
+    print("🔊 صوت Chatterbox جاهز · %d جزء · %s" % (len(chunks), prov["reference_sha256"][:12] if prov.get("reference_sha256") else "بلا بصمة كليب"))
+
+
 def build_audio_from_wavs(wav_dir, timeline, out_path="story.mp3"):
     """يبنى story.mp3 من ملفات WAV جاهزة (ES-042) — بدون أى TTS.
 
@@ -900,12 +936,10 @@ if WAV_DIR:
     print(f"🔊 صوت جاهز (WAV_DIR={WAV_DIR}) — مفيش TTS: {_wav_info}")
 else:
     try:
-        if TTS_BACKEND == "xtts":
-            _make_audio_xtts()
-        elif TTS_BACKEND == "edge":
-            asyncio.run(_make_audio_edge())
-        else:
-            _make_audio_fish()
+        # **الأبواب المقفولة (main ٢٠ ديسمبر ٨:٥٣ ص):** fish/edge/xtts مابقوش مسارات.
+        # `tare-bot` مكان فيه Chatterbox خالص، وكل الـ٥٢ فيديو المنشورين بصوت Fish.
+        VC.require_cloned_engine(TTS_BACKEND)
+        _make_audio_chatterbox()
     except Exception as e:
         print(f"❌ فشل محرك الصوت المطلوب ({TTS_BACKEND})؛ تم إيقاف الإنتاج لمنع استخدام صوت مختلف: {e}")
         raise
