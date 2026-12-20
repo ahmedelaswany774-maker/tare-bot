@@ -43,9 +43,11 @@ jobs:
           set -euo pipefail
           mkdir -p voices
           if [ ! -s voices/ref12.flac ]; then
-            gdown "1eUOV-RcfCSkgX6ly-5M8YXVgoUSJIiBX" -O voices/ref12.flac
+            gdown "16N-4j1BsHUJTfqUD_JsWV8qfAU9JkbbI" -O voices/ref12.flac
           fi
           test -s voices/ref12.flac
+          got="$(md5sum voices/ref12.flac | cut -d' ' -f1)"
+          [ "$got" = "392f9eedf5437318188d471e7af7c8cb" ] || { echo "::error::ref12 md5 mismatch: $got != 392f9eedf5437318188d471e7af7c8cb"; exit 1; }
           echo "ref12 sha256: $(sha256sum voices/ref12.flac | cut -d' ' -f1)"
           echo "ref12 md5:    $(md5sum voices/ref12.flac | cut -d' ' -f1)"
 
@@ -62,19 +64,11 @@ jobs:
 
           text = (os.environ.get("SAMPLE_TEXT") or "").strip() or (
               "الطريق اللى فى المنوفية ده شاف حكاية عمرها ما هتتنسى. "
-              "وفى الآخر، اللى فضل من الحكاية مش اللى اتكتب، لكن اللى الناس افتكرته. "
-              "الحكاية ابتدت سنة ألف وتسعمية وتسعة وأربعين، لما كان الرمل لسه بيغطى المقابر. "
-              "وبعد سنين طويلة، رجعت الحكاية تانى على لسان اللى شافوها بعنيهم. "
-              "واللى حصل بعد كده، محدش كان متوقعه."
+              "وفى الآخر، اللى فضل من الحكاية مش اللى اتكتب، لكن اللى الناس افتكرته."
           )
-          import time
           model = VC.load_model()
-          t0 = time.time()
           VC.synthesize(model, text, "sample.wav")
-          synth_s = time.time() - t0
           dur = VC._dur("sample.wav")
-          print("SYNTH_TIMING: %.1f ثانية CPU لـ%.2f ثانية صوت ⇒ النسبة %.2fx"
-                % (synth_s, dur, (synth_s / dur) if dur else 0))
 
           # **البصمة الصوتية مش شكل الموجة:** موديل متدرّب على التعرّف على المتكلم
           # (resemblyzer)، والارتباط = cosine بين المتجهين. الرقم اللى main طلبه.
@@ -87,8 +81,7 @@ jobs:
           cos = float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
 
           prov = VC.provenance()
-          prov.update({"sample_seconds": round(dur, 2), "synth_seconds": round(synth_s, 1),
-                       "cpu_ratio": round(synth_s / dur, 2) if dur else None, "text": text,
+          prov.update({"sample_seconds": round(dur, 2), "text": text,
                        "similarity_cosine": round(cos, 4),
                        "fingerprint_model": "resemblyzer VoiceEncoder (speaker embedding, cosine)",
                        "gate": 0.9, "gate_pass": bool(cos >= 0.9)})
