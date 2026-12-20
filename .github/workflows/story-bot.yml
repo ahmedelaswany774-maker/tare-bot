@@ -34,9 +34,13 @@ on:
       tts_backend:
         description: "محرك الصوت"
         required: true
-        default: fish
+        # **الافتراضى الصح، مش الغلط** (main ٢٠ ديسمبر ٨:٥٣ ص): صوت أحمد المستنسخ.
+        # `fish` فاضل كخيار **مؤقتًا** لحد ما Chatterbox يتأكد على قصص فعلًا، وبعدها يتقفل.
+        default: chatterbox_cloned
         type: choice
         options:
+          - chatterbox_cloned
+          - chatterbox
           - fish
       dry_run:
         description: "تشغيل بدون رفع (بناء الماستر فقط)"
@@ -476,13 +480,29 @@ jobs:
           GROWTH_POLICY_PATH: content/strategy/growth_policy.json
           EPISODE_NUMBER: ${{ inputs.episode_number || 'next' }}
           EPISODE_MODE: verified_real_story
-          TTS_BACKEND: ${{ inputs.tts_backend }}
+          # **`inputs` فاضية فى التشغيل المجدول** — من غير الـfallback ده كل run مجدول
+          # بياخد سلسلة فاضية والبوابة ترفضه (تامر، مراجعة ٢٠ ديسمبر).
+          TTS_BACKEND: ${{ inputs.tts_backend || 'chatterbox_cloned' }}
           VOICE_REFERENCE_PATH: voice_reference.wav
           XTTS_LANGUAGE: ar
           PUBLISH_DELAY_MINUTES: '0'
           YOUTUBE_EXPECTED_HANDLE: RowatAlwaqe
           DRY_RUN: ${{ inputs.dry_run == 'yes' && '1' || '0' }}
         run: python story_youtube_uploader.py
+      - name: Upload the dry-run master and voice proof
+        # **الاختبار محتاج الملف نفسه مش اللوج** (main ٢٠ ديسمبر ٨:٥٣ ص): «قيس البصمة
+        # الصوتية… مش تقرا اللوج». الـdry run كان بيبني الماستر ويرميه.
+        if: ${{ always() && inputs.dry_run == 'yes' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: dry-run-master
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            story.mp4
+            story.mp3
+            voice_provenance.json
+            upload_state.json
       - name: Persist episode history to prevent repeats
         if: always()
         run: |

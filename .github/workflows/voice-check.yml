@@ -1,0 +1,104 @@
+name: Voice check (Chatterbox cloned voice)
+
+# **اختبار الصوت قبل أى دفع على main** (main، ٢٠ ديسمبر ٨:٥٣ ص): «شغّل حلقة تجريبية واحدة
+# بصوت Chatterbox، وقيس البصمة الصوتية ضد عيّنة صوت أحمد — مش تقرا اللوج… لو الارتباط أقل
+# من ٠٫٩ متدفعش». السكربت ده بيعمل أرخص نسخة من الاختبار: ٢٠ ثانية كلام، نفس الموديل ونفس
+# الكليب ونفس المعاملات، ومقاس ارتباط بموديل بصمة صوت (resemblyzer) — مش MFCC ولا تقدير.
+#
+# **مش بينشر ومش بيرفع على يوتيوب ومش بياخد حلقة من السلسلة.** مخرجه أرتيفاكت صوتى + أرقام.
+on:
+  workflow_dispatch:
+    inputs:
+      text:
+        description: "النص اللى هيتولّد (افتراضى جملتين من أسلوب القناة)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  voice-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install the cloned voice (Chatterbox) and the fingerprint model
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet --upgrade pip
+          pip install --quiet torch==2.6.0+cpu torchaudio==2.6.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          pip install --quiet chatterbox-tts==0.1.7 soundfile huggingface_hub safetensors resemblyzer gdown
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Fetch the reference clip and record its fingerprint
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          mkdir -p voices
+          if [ ! -s voices/ref12.flac ]; then
+            gdown "1eUOV-RcfCSkgX6ly-5M8YXVgoUSJIiBX" -O voices/ref12.flac
+          fi
+          test -s voices/ref12.flac
+          echo "ref12 sha256: $(sha256sum voices/ref12.flac | cut -d' ' -f1)"
+          echo "ref12 md5:    $(md5sum voices/ref12.flac | cut -d' ' -f1)"
+
+      - name: Synthesize a short sample and measure voice similarity
+        timeout-minutes: 30
+        env:
+          SAMPLE_TEXT: ${{ inputs.text }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, subprocess, sys
+          sys.path.insert(0, os.getcwd())
+          import voice_chatterbox as VC
+
+          text = (os.environ.get("SAMPLE_TEXT") or "").strip() or (
+              "الطريق اللى فى المنوفية ده شاف حكاية عمرها ما هتتنسى. "
+              "وفى الآخر، اللى فضل من الحكاية مش اللى اتكتب، لكن اللى الناس افتكرته."
+          )
+          model = VC.load_model()
+          VC.synthesize(model, text, "sample.wav")
+          dur = VC._dur("sample.wav")
+
+          # **البصمة الصوتية مش شكل الموجة:** موديل متدرّب على التعرّف على المتكلم
+          # (resemblyzer)، والارتباط = cosine بين المتجهين. الرقم اللى main طلبه.
+          from resemblyzer import VoiceEncoder, preprocess_wav
+          enc = VoiceEncoder()
+          ref = preprocess_wav("voices/ref12.flac")
+          got = preprocess_wav("sample.wav")
+          import numpy as np
+          a = enc.embed_utterance(ref); b = enc.embed_utterance(got)
+          cos = float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+          prov = VC.provenance()
+          prov.update({"sample_seconds": round(dur, 2), "text": text,
+                       "similarity_cosine": round(cos, 4),
+                       "fingerprint_model": "resemblyzer VoiceEncoder (speaker embedding, cosine)",
+                       "gate": 0.9, "gate_pass": bool(cos >= 0.9)})
+          json.dump(prov, open("voice_check.json", "w", encoding="utf-8"),
+                    ensure_ascii=False, indent=1)
+          print(json.dumps(prov, ensure_ascii=False, indent=1))
+          if not prov["gate_pass"]:
+              print("::error::VOICE_CHECK_FAIL: similarity %.4f < 0.9 — ممنوع الدفع" % cos)
+              sys.exit(1)
+          print("::notice::VOICE_CHECK_PASS similarity=%.4f" % cos)
+          PY
+
+      - name: Upload the sample and the numbers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-check
+          if-no-files-found: warn
+          retention-days: 14
+          path: |
+            sample.wav
+            voice_check.json

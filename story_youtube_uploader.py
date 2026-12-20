@@ -24,7 +24,7 @@ GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "")
 PEXELS_KEY = os.environ["PEXELS_API_KEY"]
 FISH_API_KEY = os.environ.get("FISH_API_KEY", "")
 FISH_VOICE_ID = os.environ.get("FISH_VOICE_ID", "")
-TTS_BACKEND = os.environ.get("TTS_BACKEND", "fish").lower()
+TTS_BACKEND = os.environ.get("TTS_BACKEND", "chatterbox_cloned").lower()   # main ٢٠ ديسمبر ٨:٥٣ ص
 VOICE_REFERENCE_PATH = os.environ.get("VOICE_REFERENCE_PATH", "voice_reference.wav")
 # مسار ES-042: صوت جاهز (WAV لكل سطر + timeline.json) بدل أى TTS
 WAV_DIR = os.environ.get("WAV_DIR", "").strip()
