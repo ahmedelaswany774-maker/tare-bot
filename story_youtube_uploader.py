@@ -1455,6 +1455,35 @@ print("HOOK GATE: PASS")
 
 # **الصوت مولّد؟** (main ٢٠ ديسمبر ٩:٠٩ ص): أى محرك TTS أو باكدج صوت ES-042 = مولّد.
 # صوت بشرى مسجّل بلا TTS = مش مولّد، والمفتاح مايتكتبش.
+# ============================================================================
+# **البوابة تقرا مصدر الصوت، مش الـbackend** (main، ٢٠ ديسمبر ٩:١٣ ص).
+# العيب اللى اتكشف: لو باكدج صوت ES-042 موجود، الپايبلاين **بياخده ومابيشغّلش TTS** —
+# فالبوابة كانت بتقرا `TTS_BACKEND=chatterbox_cloned` وتعدّى، والصوت فى الفيديو حاجة تانية.
+# **بوابة بتعدّى وهى بتقيس حاجة غير اللى بتقولها.** فالمصدر الوحيد للحقيقة بقى
+# `voice_provenance.json`: المحرك + بصمة الكليب. من غيره ⇒ **مفيش نشر**.
+# ============================================================================
+_VOICE_ENGINES_OK = ("chatterbox", "chatterbox_cloned")
+_EXPECTED_REF_SHA256 = "0c1e779fa64d7a712ef7d55dd5ff2abadfd8bae247dc23dad1458f789c697afe"
+_PROV_PATH = "voice_provenance.json"
+if WAV_DIR:
+    _pkg_prov = os.path.join(WAV_DIR, _PROV_PATH)
+    if not os.path.exists(_pkg_prov):
+        raise SystemExit("VOICE_PROVENANCE_MISSING: الباكدج %s مالوش voice_provenance.json — "
+                         "«مش متاح» != «chatterbox» => مفيش نشر." % WAV_DIR)
+    shutil.copyfile(_pkg_prov, _PROV_PATH)
+try:
+    _prov_doc = json.load(open(_PROV_PATH, encoding="utf-8"))
+except Exception as _e:
+    raise SystemExit("VOICE_PROVENANCE_UNREADABLE: %s (%s) => مفيش نشر." % (_PROV_PATH, _e))
+_engine = str(_prov_doc.get("voice_engine") or "").strip().lower()
+if _engine not in _VOICE_ENGINES_OK:
+    raise SystemExit("VOICE_ENGINE_GATE: المصدر بيقول voice_engine=%r — المسموح %s => مفيش نشر."
+                     % (_engine or "unset", list(_VOICE_ENGINES_OK)))
+if _prov_doc.get("reference_sha256") != _EXPECTED_REF_SHA256:
+    raise SystemExit("VOICE_REF_MISMATCH: بصمة الكليب %r مش %s => مفيش نشر."
+                     % (_prov_doc.get("reference_sha256"), _EXPECTED_REF_SHA256))
+print("مصدر الصوت متحقق: %s · %s · ref=%s" % (_engine, _prov_doc.get("model"), _EXPECTED_REF_SHA256[:12]))
+
 _VOICE_IS_GENERATED = bool(WAV_DIR) or str(TTS_BACKEND).lower() in (
     "chatterbox_cloned", "chatterbox", "fish", "xtts", "edge")
 
