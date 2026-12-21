@@ -29,8 +29,13 @@ REF = UC.EXPECTED_REF_SHA256
 def _env(d, **over):
     """بيئة سليمة على القرص — وبعدها كل اختبار بيكسر حاجة واحدة."""
     prov = os.path.join(d, 'voice_provenance.json')
-    json.dump({'voice_engine': 'chatterbox_cloned', 'model': 'NAMAA-Space/NAMAA-Egyptian-TTS',
-               'reference_sha256': REF}, open(prov, 'w', encoding='utf-8'))
+    # **السكيما كاملة** (main، ٢١ ديسمبر ٣:٠٠ م): العقد بقى بيفحص كل مفاتيح السكيما،
+    # فالبيئة السليمة لازم تكون كاملة — وإلا الاختبار بيقيس غياب حقل مش البوابة اللى بيقيسها.
+    json.dump({'schema': 'chatterbox_v1', 'voice_engine': 'chatterbox_cloned',
+               'model': 'NAMAA-Space/NAMAA-Egyptian-TTS',
+               'revision': 'bee585b6bc3a3180e257f57d5fd84fa14c31db83',
+               'reference_sha256': REF, 'exaggeration': 0.7, 'cfg_weight': 0.5},
+              open(prov, 'w', encoding='utf-8'))
     ok_gate = os.path.join(d, 'gate_ok.py')
     open(ok_gate, 'w', encoding='utf-8').write('import sys\nsys.exit(0)\n')
     spoken = os.path.join(d, 'spoken.txt')
@@ -93,11 +98,15 @@ def run_checks():
         dd = tempfile.mkdtemp()
         if gate == 'VOICE_ENGINE_GATE':
             env = _env(dd)
-            json.dump({'voice_engine': 'edge', 'reference_sha256': REF},
+            json.dump({'schema': 'chatterbox_v1', 'voice_engine': 'edge',
+                       'model': 'x', 'revision': 'r', 'reference_sha256': REF,
+                       'exaggeration': 0.7, 'cfg_weight': 0.5},
                       open(env['prov_path'], 'w', encoding='utf-8'))
         elif gate == 'VOICE_REF_MISMATCH':
             env = _env(dd)
-            json.dump({'voice_engine': 'chatterbox_cloned', 'reference_sha256': 'deadbeef'},
+            json.dump({'schema': 'chatterbox_v1', 'voice_engine': 'chatterbox_cloned',
+                       'model': 'x', 'revision': 'r', 'reference_sha256': 'deadbeef',
+                       'exaggeration': 0.7, 'cfg_weight': 0.5},
                       open(env['prov_path'], 'w', encoding='utf-8'))
         elif gate == 'DESCRIPTION_CLAIMS_GATE_FAIL':
             bad = os.path.join(dd, 'gate_bad.py')
@@ -133,6 +142,47 @@ def run_checks():
     t('العقد قبل الـinsert', (call_line or 10**6) < (ins_line or -1),
       'call=%s insert=%s' % (call_line, ins_line))
     t('مفيش videos().insert مباشرة', direct == [], str(direct))
+
+    # ٥) **السكيما** (main، ٢١ ديسمبر ٢٠٢٦ ٣:٠٠ م): «مفتاح واحد بيتفحص = المفاتيح
+    # التانية بتتكتب بأى حاجة». البيئة السليمة هى `chatterbox_v1`؛ واللى بعد كده بيبدّل
+    # البروفينانس لوحده — عشان اللى بيتقاس هو السكيما مش حاجة تانية.
+    def _prov_case(name, prov, want_err=None):
+        dd = tempfile.mkdtemp()
+        env = _env(dd)
+        json.dump(prov, open(env['prov_path'], 'w', encoding='utf-8'))
+        UC.reset()
+        try:
+            UC.require_before_insert(env)
+            t(name, want_err is None,
+              'عدّى والسكيما %r' % (UC.state().get('schema')))
+            if want_err is None:
+                t('%s ⇒ السكيما اتسجلت فى الحالة' % name, bool(UC.state().get('schema')))
+        except SystemExit as e:
+            t(name, want_err is not None and want_err in str(e), str(e)[:120])
+
+    _prov_case('سكيما pkg_v1 كاملة ⇒ بتعدّى', {
+        'schema': 'pkg_v1', 'voice_engine': 'chatterbox_cloned',
+        'model_id': 'NAMAA-Space/NAMAA-Egyptian-TTS', 'checkpoint': 'ckpt-17',
+        'reference_sha256': REF, 'reference_duration_s': 12.4})
+    _prov_case('pkg_v1 ناقصة `checkpoint` ⇒ رفض',
+               {'schema': 'pkg_v1', 'voice_engine': 'chatterbox_cloned',
+                'model_id': 'm', 'reference_sha256': REF, 'reference_duration_s': 12.4},
+               'VOICE_PROVENANCE_INCOMPLETE')
+    _prov_case('سكيما مش معروفة ⇒ رفض',
+               {'schema': 'whatever_v9', 'voice_engine': 'chatterbox_cloned',
+                'model': 'm', 'revision': 'r', 'reference_sha256': REF,
+                'exaggeration': 0.7, 'cfg_weight': 0.5},
+               'VOICE_PROVENANCE_SCHEMA')
+    _prov_case('حقل null ومذكور فى `unrecorded` ⇒ بيعدّى', {
+        'schema': 'chatterbox_v1', 'voice_engine': 'chatterbox_cloned',
+        'model': None, 'unrecorded': ['model'],
+        'revision': 'bee585b6', 'reference_sha256': REF,
+        'exaggeration': 0.7, 'cfg_weight': 0.5})
+    _prov_case('حقل null ومش مذكور ⇒ رفض', {
+        'schema': 'chatterbox_v1', 'voice_engine': 'chatterbox_cloned',
+        'model': None, 'revision': 'bee585b6', 'reference_sha256': REF,
+        'exaggeration': 0.7, 'cfg_weight': 0.5},
+               'VOICE_PROVENANCE_INCOMPLETE')
 
     print('\nself-test: %d/%d' % (ok, ok + fail))
     return 0 if fail == 0 else 1
