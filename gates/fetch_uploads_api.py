@@ -43,7 +43,9 @@ CHANNELS = {
 }
 
 MAX_AGE = timedelta(days=3)
-PER_CHANNEL = 50
+# مفيش سقف للعدد: الليدجر وظيفته العدّ، وحد بيقصّ العدّ بيلغى الوظيفة.
+# الدالة بتمشى على كل الصفحات؛ الرقم الكبير إشارة تتحذّر، مش سبب يتقصّ.
+PER_CHANNEL_WARN = 500
 
 EXIT_FETCH_FAILED = 2
 EXIT_STALE = 3
@@ -118,10 +120,13 @@ def entries_for(channel_id, token):
             if vid and pub:
                 out.append({"id": "yt:video:" + vid, "published": pub, "title": title})
         page = d.get("nextPageToken")
-        if not page or len(out) >= PER_CHANNEL:
+        if not page:
             break
     out.sort(key=lambda e: e["published"], reverse=True)
-    return out[:PER_CHANNEL]
+    if len(out) > PER_CHANNEL_WARN:
+        print("تحذير: %s رجّع %d رفعة — الملف بيكبر، وده إشارة مش سبب نقصّ."
+              % (channel_id, len(out)), file=sys.stderr)
+    return out
 
 
 def main():
