@@ -455,12 +455,16 @@ jobs:
       - name: Fetch the reference clip and verify it
         # الكليب هو الصوت نفسه: غيابه أو تغيّره = صوت تانٍ. بصمته اتسجلت فى taqni-factory.
         timeout-minutes: 10
+        env:
+          # **مفيش معرّف سر فى ريبو عام** (main، ٢٣ ديسمبر ١:٠٦ ص): الـworkflow معطّل،
+          # بس المعطّل بيترجع. الـID بقى من secret، والخطوة بتفشل لو مش مضبوط.
+          VOICE_REF_DRIVE_ID: ${{ secrets.VOICE_REF_DRIVE_ID }}
         run: |
           set -euo pipefail
           mkdir -p voices
           if [ ! -s voices/ref12.flac ]; then
             pip install --quiet gdown
-            gdown "16N-4j1BsHUJTfqUD_JsWV8qfAU9JkbbI" -O voices/ref12.flac
+            gdown "$VOICE_REF_DRIVE_ID" -O voices/ref12.flac
           fi
           test -s voices/ref12.flac
           echo "ref12.flac sha256: $(sha256sum voices/ref12.flac | cut -d' ' -f1)"
