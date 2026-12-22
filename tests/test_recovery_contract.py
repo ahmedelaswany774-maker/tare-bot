@@ -83,7 +83,9 @@ class RecoveryContractTests(unittest.TestCase):
     def test_xtts_voice_backend_is_optional_and_private(self):
         self.assertIn("tts_backend:", self.story_workflow)
         self.assertIn("coqui-tts", self.story_workflow)
-        self.assertIn("VOICE_REFERENCE_B64", self.story_workflow)
+        # **مش بنشهد على سر مش موجود** (main، ٢٣ ديسمبر ١:١٠ ص): `VOICE_REFERENCE_B64`
+        # كان مذكور هنا والـworkflow ماكانش فيه — تيست بيدّى إحساس بتغطية على حاجة
+        # مش موجودة. السر اتشال، والفحص اللى ليه معنى هو اللى فوقه (المسار الاختيارى).
         self.assertNotIn("voice_reference.wav\n            story_short.mp4", self.story_workflow)
         self.assertIn("TTS_BACKEND", self.uploader)
         self.assertIn("_make_audio_xtts", self.uploader)
