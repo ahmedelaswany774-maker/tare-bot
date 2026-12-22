@@ -39,11 +39,17 @@ jobs:
 
       - name: Fetch the reference clip and record its fingerprint
         timeout-minutes: 10
+        env:
+          # **العينة المرجعية مش من ID عام** (main، ٢٣ ديسمبر ١:٠٢ ص): الـID كان
+          # مكتوب فى الريبو العام، فأى حد يقدر ينزّل عينة صوت أحمد ويستنسخها.
+          # دلوقتى من secret، ولو مش مضبوط الخطوة **بتفشل** بدل ما تنزّل من ID عام.
+          VOICE_REF_DRIVE_ID: ${{ secrets.VOICE_REF_DRIVE_ID }}
         run: |
           set -euo pipefail
           mkdir -p voices
           if [ ! -s voices/ref12.flac ]; then
-            gdown "16N-4j1BsHUJTfqUD_JsWV8qfAU9JkbbI" -O voices/ref12.flac
+            test -n "$VOICE_REF_DRIVE_ID" || { echo "::error::VOICE_REF_DRIVE_ID مش مضبوط — العينة المرجعية مش هتتنزّل من ID عام"; exit 1; }
+            gdown "$VOICE_REF_DRIVE_ID" -O voices/ref12.flac
           fi
           test -s voices/ref12.flac
           got="$(md5sum voices/ref12.flac | cut -d' ' -f1)"
