@@ -465,21 +465,35 @@ jobs:
           set -euo pipefail
           pip install --quiet torch==2.6.0+cpu torchaudio==2.6.0+cpu --index-url https://download.pytorch.org/whl/cpu
           pip install --quiet chatterbox-tts==0.1.7 soundfile huggingface_hub safetensors
-      - name: Fetch the reference clip and verify it
-        # الكليب هو الصوت نفسه: غيابه أو تغيّره = صوت تانٍ. بصمته اتسجلت فى taqni-factory.
+      - name: Fetch the reference clip from the private repo and verify its fingerprint
         timeout-minutes: 10
         env:
-          VOICE_REF_DRIVE_ID: ${{ secrets.VOICE_REF_DRIVE_ID }}
+          # **العينة فى ريبو خاص، والوصول بمفتاح نشر للقراءة بس** (main، ٢٣ ديسمبر ٦:٣٣ ص).
+          # مفيش ID عام ولا gdown: الـID القديم كان مكتوب فى ريبو عام، وأى حد
+          # يقدر ينزّل عينة صوت أحمد. الـID اتقفل والعينة بقت فى ريبو خاص.
+          VOICE_REF_REPO: ${{ secrets.VOICE_REF_REPO }}
+          VOICE_REF_PATH: ${{ secrets.VOICE_REF_PATH }}
+          VOICE_REF_DEPLOY_KEY: ${{ secrets.VOICE_REF_DEPLOY_KEY }}
         run: |
           set -euo pipefail
           mkdir -p voices
-          if [ ! -s voices/ref12.flac ]; then
-            pip install --quiet gdown
-            test -n "$VOICE_REF_DRIVE_ID" || { echo "::error::VOICE_REF_DRIVE_ID مش مضبوط — العينة المرجعية مش هتتنزّل من ID عام"; exit 1; }
-            gdown "$VOICE_REF_DRIVE_ID" -O voices/ref12.flac
-          fi
+          test -n "${VOICE_REF_REPO:-}" || { echo "::error::VOICE_REF_REPO مش مضبوط"; exit 1; }
+          test -n "${VOICE_REF_PATH:-}" || { echo "::error::VOICE_REF_PATH مش مضبوط"; exit 1; }
+          test -n "${VOICE_REF_DEPLOY_KEY:-}" || { echo "::error::VOICE_REF_DEPLOY_KEY مش مضبوط — التحميل من ريبو خاص لازم مفتاح"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VOICE_REF_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          rm -rf /tmp/voice-ref
+          GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes' \
+            git clone --depth 1 "git@github.com:${VOICE_REF_REPO}.git" /tmp/voice-ref
+          cp "/tmp/voice-ref/${VOICE_REF_PATH}" voices/ref12.flac
           test -s voices/ref12.flac
-          echo "ref12.flac sha256: $(sha256sum voices/ref12.flac | cut -d' ' -f1)"
+          got="$(md5sum voices/ref12.flac | cut -d' ' -f1)"
+          [ "$got" = "392f9eedf5437318188d471e7af7c8cb" ] || { echo "::error::ref12 md5 mismatch: $got != 392f9eedf5437318188d471e7af7c8cb"; exit 1; }
+          echo "ref12 sha256: $(sha256sum voices/ref12.flac | cut -d' ' -f1)"
+          echo "ref12 md5:    $(md5sum voices/ref12.flac | cut -d' ' -f1)"
+
       - name: Build episode and publish automatically
         if: steps.preflight.outputs.ready == 'true'
         id: build_draft
