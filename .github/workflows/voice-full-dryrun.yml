@@ -390,14 +390,34 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y -qq --no-install-recommends tesseract-ocr tesseract-ocr-ara
           python -m pip install --quiet numpy pillow
           tesseract --list-langs | grep -qx ara
-      - name: Fetch ready voice package (ES-042) from Drive
+      - name: Fetch the ready voice package from the private repo
         # **متعطّلة فى الـharness بقصد:** لو الباكدج موجود، الپايبلاين بيستعمله و**مابيشغّلش
         # TTS خالص** — والاختبار ده عن Chatterbox، فلازم يعدّى من مسار التوليد.
         if: ${{ false }}
+      - name: Fetch the ready voice package from the private repo
+        timeout-minutes: 10
+        env:
+          # **الباكدج كان على درايف بمشاركة عامة** (main، ٢٣ ديسمبر ٦:٣٧ ص): متغيّر
+          # الريبو كان بيسلّم zip فيه ١٢ مقطع بصوت أحمد لأى حد من غير تسجيل دخول.
+          # المتغيّر اتشال، والباكدج بقى فى ريبو خاص والـworkflow بيجيبه بمفتاح نشر للقراءة.
+          VOICE_REF_DEPLOY_KEY: ${{ secrets.VOICE_REF_DEPLOY_KEY }}
+          VOICE_REF_REPO: ${{ secrets.VOICE_REF_REPO }}
         run: |
           set -euo pipefail
-          python -m pip install --quiet gdown
-          gdown "${{ vars.WAV_DRIVE_FILE_ID }}" -O voice_pkg.zip   # gdown الجديد مش بيعرف --id
+          test -n "${VOICE_REF_DEPLOY_KEY:-}" || { echo "::error::VOICE_REF_DEPLOY_KEY مش مضبوط"; exit 1; }
+          test -n "${VOICE_REF_REPO:-}" || { echo "::error::VOICE_REF_REPO مش مضبوط"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VOICE_REF_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          rm -rf /tmp/voice-ref
+          GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes' \
+            git clone --depth 1 "git@github.com:${VOICE_REF_REPO}.git" /tmp/voice-ref
+          cp /tmp/voice-ref/wav/voice-pack-1.zip voice_pkg.zip
+          want="82e23b15d3af923736ed38a8e4314e1c"
+          got="$(md5sum voice_pkg.zip | cut -d' ' -f1)"
+          [ "$got" = "$want" ] || { echo "::error::voice_pkg md5 mismatch: $got != $want"; exit 1; }
+          echo "voice_pkg ok: $(stat -c%s voice_pkg.zip) bytes, md5 $got"
           rm -rf voice_pkg && mkdir -p voice_pkg
           unzip -o -q voice_pkg.zip -d voice_pkg
           TL=$(find voice_pkg -name timeline.json | head -1)
@@ -407,6 +427,7 @@ jobs:
           echo "WAV_DIR=$DIR" >> "$GITHUB_ENV"
           echo "WAV_TIMELINE=$TL" >> "$GITHUB_ENV"
           echo "::notice::voice package ready: $(ls "$DIR" | wc -l) files, timeline=$TL"
+
       - name: Cache key from the voice package (content, not run id)
         # **مفتاح كاش فيه رقم تشغيل = كاش بيدّى miss دايمًا** (main، ٢٠ ديسمبر ١٢:١٩ م):
         # «المفتاح يوصف المحتوى، مش الحدث.» الرون `50596756388` دفع ٩٨ جزء من الصفر
