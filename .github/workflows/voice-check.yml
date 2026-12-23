@@ -40,24 +40,26 @@ jobs:
       - name: Fetch the reference clip from the private repo and verify its fingerprint
         timeout-minutes: 10
         env:
-          # **العينة مش فى ريبو عام ولا من ID درايف عام** (main، ٢٣ ديسمبر ١:١٠ ص).
-          # المصدر: ريبو خاص، والوصول بتوكن. الترتيب إلزامى: التحميل المصادَق عليه
-          # الأول، وبعد ما يثبت إنه شغال، تتقفل مشاركة الدرايف.
-          VOICE_REF_REPO: ${{ vars.VOICE_REF_REPO }}
-          VOICE_REF_PATH: ${{ vars.VOICE_REF_PATH }}
-          VOICE_REF_TOKEN: ${{ secrets.VOICE_REF_TOKEN }}
+          # **العينة فى ريبو خاص، والوصول بمفتاح نشر للقراءة بس** (main، ٢٣ ديسمبر ١:١٠ ص).
+          # مفيش ID عام ولا gdown. والترتيب: التحميل المصادَق عليه يثبت الأول، وبعدها
+          # تتقفل مشاركة الدرايف.
+          VOICE_REF_REPO: ${{ secrets.VOICE_REF_REPO }}
+          VOICE_REF_PATH: ${{ secrets.VOICE_REF_PATH }}
+          VOICE_REF_DEPLOY_KEY: ${{ secrets.VOICE_REF_DEPLOY_KEY }}
         run: |
           set -euo pipefail
           mkdir -p voices
-          test -n "${VOICE_REF_REPO:-}" || { echo "::error::VOICE_REF_REPO مش مضبوط — مفيش مسار للعينة"; exit 1; }
+          test -n "${VOICE_REF_REPO:-}" || { echo "::error::VOICE_REF_REPO مش مضبوط"; exit 1; }
           test -n "${VOICE_REF_PATH:-}" || { echo "::error::VOICE_REF_PATH مش مضبوط"; exit 1; }
-          test -n "${VOICE_REF_TOKEN:-}" || { echo "::error::VOICE_REF_TOKEN مش مضبوط — التحميل من ريبو خاص لازم يكون مصادَق عليه"; exit 1; }
-          curl -fsSL \
-            -H "Authorization: Bearer $VOICE_REF_TOKEN" \
-            -H "Accept: application/vnd.github.raw" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            "https://api.github.com/repos/$VOICE_REF_REPO/contents/$VOICE_REF_PATH" \
-            -o voices/ref12.flac
+          test -n "${VOICE_REF_DEPLOY_KEY:-}" || { echo "::error::VOICE_REF_DEPLOY_KEY مش مضبوط — التحميل من ريبو خاص لازم مفتاح"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$VOICE_REF_DEPLOY_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          rm -rf /tmp/voice-ref
+          GIT_SSH_COMMAND='ssh -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes' \
+            git clone --depth 1 "git@github.com:${VOICE_REF_REPO}.git" /tmp/voice-ref
+          cp "/tmp/voice-ref/${VOICE_REF_PATH}" voices/ref12.flac
           test -s voices/ref12.flac
           got="$(md5sum voices/ref12.flac | cut -d' ' -f1)"
           [ "$got" = "392f9eedf5437318188d471e7af7c8cb" ] || { echo "::error::ref12 md5 mismatch: $got != 392f9eedf5437318188d471e7af7c8cb"; exit 1; }
