@@ -5,6 +5,8 @@ import time
 from pathlib import Path
 import requests
 
+from scripts import llm_fallback
+
 MANIFEST = Path("content/series/real_stories.json")
 OUT_DIR = Path("content/drafts/verified_real")
 API_KEY = os.environ["GEMINI_API_KEY"]
@@ -20,49 +22,21 @@ def word_count(text):
     return len(re.findall(r"\S+", text))
 
 def call_gemini(prompt):
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key={API_KEY}"
-    payload = {"contents":[{"parts":[{"text":prompt}]}],
-               "generationConfig":{"temperature":0.65,"topP":0.9,"maxOutputTokens":12288}}
-    last_error = None
-    for attempt in range(1, MAX_API_RETRIES + 1):
-        try:
-            response = requests.post(url, json=payload, timeout=300)
-            if response.status_code == 429:
-                detail = response.text[:2000]
-                lowered = detail.lower()
-                if ("generate_content_free_tier_requests" in lowered
-                        or "per day" in lowered
-                        or "quota exceeded" in lowered):
-                    raise GeminiDailyQuotaExceeded(
-                        f"Gemini daily quota exhausted for {MODEL}; stop this run and resume after quota reset. "
-                        f"API response: {detail[:500]}"
-                    )
-            if response.status_code == 429 or response.status_code in (500, 502, 503, 504):
-                retry_after = response.headers.get("Retry-After")
-                try:
-                    wait_seconds = min(60, max(5, float(retry_after))) if retry_after else min(60, 10 * attempt)
-                except ValueError:
-                    wait_seconds = min(60, 10 * attempt)
-                last_error = f"temporary Gemini status {response.status_code}: {response.text[:500]}"
-                if attempt < MAX_API_RETRIES:
-                    print(f"Gemini temporary error; retry {attempt}/{MAX_API_RETRIES} after {wait_seconds:.0f}s", flush=True)
-                    time.sleep(wait_seconds)
-                    continue
-                break
-            response.raise_for_status()
-            body = response.json()
-            candidates = body.get("candidates") or []
-            if not candidates:
-                raise RuntimeError(f"Gemini returned no candidates: {json.dumps(body, ensure_ascii=False)[:1000]}")
-            return candidates[0]["content"]["parts"][0]["text"].strip()
-        except (requests.Timeout, requests.ConnectionError, requests.HTTPError, KeyError, ValueError, RuntimeError) as exc:
-            last_error = str(exc)
-            if attempt == MAX_API_RETRIES:
-                break
-            wait_seconds = min(60, 10 * attempt)
-            print(f"Gemini request failed; retry {attempt}/{MAX_API_RETRIES} after {wait_seconds}s: {last_error[:250]}", flush=True)
-            time.sleep(wait_seconds)
-    raise RuntimeError(f"Gemini generation failed after {MAX_API_RETRIES} attempts: {last_error}")
+    try:
+        return llm_fallback.generate(
+            prompt,
+            model=MODEL,
+            api_key=API_KEY,
+            generation_config={"temperature": 0.65, "topP": 0.9, "maxOutputTokens": 12288},
+            timeout=300,
+            retry_delays=tuple(min(60, 10 * attempt) for attempt in range(1, MAX_API_RETRIES)),
+        )
+    except RuntimeError as exc:
+        message = str(exc)
+        lowered = message.lower()
+        if "quota exhausted" in lowered or "resource_exhausted" in lowered or "per day" in lowered:
+            raise GeminiDailyQuotaExceeded(message) from exc
+        raise
 
 def build_prompt(episode):
     facts = "\n".join(f"- {fact}" for fact in episode.get("verified_facts", []))
