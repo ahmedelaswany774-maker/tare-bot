@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import asyncio
 import requests
+
+from scripts import llm_fallback
 from datetime import datetime, timedelta, timezone
 import edge_tts
 from moviepy import VideoFileClip, concatenate_videoclips, AudioFileClip
@@ -338,6 +340,11 @@ def call_gemini(prompt, max_retries=4, base_delay=5, max_output_tokens=8192):
             return resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
         except requests.exceptions.HTTPError:
             status = resp.status_code if resp is not None else None
+            if status in (429, 503) and attempt >= max_retries and llm_fallback.nvidia_enabled():
+                return llm_fallback.nvidia_generate(
+                    prompt, temperature=1.2, max_tokens=max_output_tokens,
+                    timeout=180, reason=status,
+                )
             if status in (503, 500, 429) and attempt < max_retries:
                 delay = base_delay * attempt
                 print(f"⚠️ Gemini error {status}, إعادة محاولة بعد {delay} ثانية (محاولة {attempt}/{max_retries})...")
